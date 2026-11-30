@@ -125,9 +125,26 @@ Thirteen, in `.claude/skills/`. Use them rather than writing from instinct.
   `worker-engage` polls them at 07:00 and 15:00 on weekdays, drafting options against anything new
   and leaving one notice. **The standard lives in `get_comment_brief`**, not in the skill, because
   the skill and the worker both write comments and two copies of a standard is two standards. Where
-  the worker wrote it there was no human guard, so it records what three deterministic checks caught
-  in `flags` — a name nobody cleared, a run lifted from the post, a length outside the band. A
-  floor, not a gate: nothing is blocked and an empty `flags` is not a safety certificate.
+  the worker wrote it there was no human guard, so it records what a handful of deterministic
+  screens caught in `flags` — a name nobody cleared, a run lifted from the post, a length outside
+  the band, an account of something he did. A floor, not a gate, and an empty `flags` is not a
+  safety certificate. Do not state how many there are; count them in `review`.
+
+  **One of them blocks, since 30 November.** A figure that is not in the post being replied to is
+  discarded and the option is never offered. Josh asked for that on 29 November — *"A comment goes
+  out under my name with nothing checking it, so I don't want any number in one that I haven't
+  given the system"* — after six invented figures reached him with only one flagged. The old test
+  passed any number appearing anywhere in his material, and his material holds 241 of them, so
+  almost every common figure was pre-cleared.
+
+  **And nothing much older than three days is drafted or offered.** `COMMENT_MAX_AGE_HOURS` in
+  `engage.ts`, with `COMMENT_WINDOW_HOURS` in `tools/read.mjs` as its read-side twin; both read the
+  `comment_post_max_age_hours` setting and `comment-window-agrees.test.mjs` fails if they drift.
+  The queue used to drain OLDEST first, deliberately, so he was offered comments on posts from
+  February while the people he watches had posted that week. The poll also submits a console job
+  and collects it on a LATER run — five of twelve scheduled runs in the week to 30 November were
+  killed at 150s mid-wait and left no outcome at all, which is why `POLL_BATCH` now applies only
+  to the Apify fallback and the console path takes everybody.
 
   **`creators` is HIS list.** Nothing in the system adds to it, and an empty table is the off state
   for the whole feature. `record_comment_used` is the only signal it has about whether any of this

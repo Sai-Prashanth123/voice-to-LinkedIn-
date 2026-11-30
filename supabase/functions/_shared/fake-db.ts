@@ -186,6 +186,19 @@ export function fakeDb(seed: Record<string, Row[]> = {}): any {
         filters.push((r) => r[col] !== undefined && r[col] !== null && r[col] <= (val as never));
         return self;
       },
+      /*
+       * Strict, and it matters which one is used. Added 30 November for the comment window, where
+       * `gte(cutoff)` selects what is still worth commenting on and `lt(cutoff)` counts what has
+       * aged out. If either were inclusive-the-other-way a post exactly on the boundary would be in
+       * both sets or neither, and the two counts are reported side by side.
+       *
+       * Null and missing do not match, as above — which is the whole reason the undated posts are
+       * counted by a third read with `is(col, null)` rather than inferred from these two.
+       */
+      lt(col: string, val: unknown) {
+        filters.push((r) => r[col] !== undefined && r[col] !== null && r[col] < (val as never));
+        return self;
+      },
       order(col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) {
         // PostgREST's own defaults: ascending unless told otherwise, and NULLS LAST on ascending.
         orderBy = { col, asc: opts?.ascending !== false, nullsFirst: opts?.nullsFirst === true };

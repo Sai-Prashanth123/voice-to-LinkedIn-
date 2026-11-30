@@ -31,7 +31,19 @@ import {
 
 const setting = (key: string, value: unknown) => ({ key, value });
 
-/** A writer that never touches the network, and records what it was asked for. */
+/**
+ * A writer that never touches the network, and records what it was asked for.
+ *
+ * NO DIGIT MAY APPEAR IN THESE BODIES, and that is not a style preference.
+ *
+ * Since 30 November a figure that is not in the post being replied to does not get offered at all
+ * — Josh: *"I don't want any number in one that I haven't given the system."* This fixture read
+ * `number ${i}`, so option 0 was discarded on its own index and option 1 survived only because
+ * `postRow`'s text happens to contain a 1. Six expected options became one, in tests about the cap
+ * and the harvest that have nothing to do with figures.
+ *
+ * A letter carries the same "these are distinct options" information and cannot trip the rule.
+ */
 function fakeWriter(perPost = 2) {
   const seen: string[] = [];
   const write = (
@@ -43,7 +55,9 @@ function fakeWriter(perPost = 2) {
     seen.push(post.activity_id);
     return Promise.resolve(
       Array.from({ length: Math.min(perPost, wanted) }, (_, i) => ({
-        body: `A first sentence about it. And a second one, number ${i}.`,
+        body: `A first sentence about it. And a second one, option ${
+          String.fromCharCode(97 + i)
+        }.`,
         why: "because he has run this",
         angle: "his_number",
       })),
@@ -241,18 +255,44 @@ Deno.test("the batch is a number small enough that being wrong costs one run", (
 
 /* ── The cap, and the ordering ────────────────────────────────────────────── */
 
+/**
+ * `n` is HOURS AGO, so a01 is the newest post and a10 the oldest. It was a fixed October date
+ * until 30 November, which made every fixture here months old and therefore outside the comment
+ * window — the tests would have failed for a reason that had nothing to do with what they assert.
+ *
+ * Relative dates are the right fixture for a rule about recency: a window test written against a
+ * fixed date passes until the date drifts past it and then fails without the code having changed.
+ */
+const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+
 const postRow = (n: number, over: Record<string, unknown> = {}) => ({
   activity_id: `a${String(n).padStart(2, "0")}`,
   handle: "someone",
   author_name: "Someone",
   url: `https://example.com/${n}`,
-  posted_at: `2026-10-${String(n).padStart(2, "0")}T09:00:00.000Z`,
+  posted_at: hoursAgo(n),
   text: `Post number ${n}, which says a thing about a thing.`,
   drafted_at: null,
   ...over,
 });
 
-Deno.test("the cap bites, and it takes the oldest first", async () => {
+Deno.test("the cap bites, and it takes the NEWEST first", async () => {
+  /*
+   * THE ORDERING FLIPPED ON 30 NOVEMBER, AND THIS TEST ASSERTED THE OLD ONE.
+   *
+   * It read "the cap bites, and it takes the oldest first", and the reasoning behind that — a
+   * backlog whose head is re-read forever while the tail never goes out — is sound for a draft
+   * queue and wrong for this one. Josh, 29 November: *"I need comments on posts from the last day
+   * or two. A comment on a three-week-old post doesn't do much."*
+   *
+   * So the oldest post here is not the most urgent; it is the one worth least, and a window above
+   * it means a post old enough to matter is never reached at all. See COMMENT_MAX_AGE_HOURS.
+   *
+   * a01 is one hour old and a10 is ten, so the ids still read in order — which is why the dates
+   * are asserted directly below rather than inferred from the ids. An id-only assertion would
+   * have passed unchanged under both orderings when the fixture dates flipped with it, which is a
+   * test that cannot fail for the thing it is named after.
+   */
   const db = fakeDb({
     creator_posts: Array.from({ length: 10 }, (_, i) => postRow(i + 1)),
     settings: [setting("comment_posts_per_run", 3), setting("comment_options_per_post", 2)],
@@ -263,19 +303,162 @@ Deno.test("the cap bites, and it takes the oldest first", async () => {
 
   assertEquals(out.posts, 3, "the cap did not bite");
   assertEquals(out.options, 6, "two options per post, three posts");
-  assertEquals(first.seen, ["a01", "a02", "a03"], `oldest first, got ${first.seen.join(",")}`);
+  assertEquals(first.seen, ["a01", "a02", "a03"], `newest first, got ${first.seen.join(",")}`);
+
+  const whenever = (wanted: boolean): number[] =>
+    db.tables.creator_posts
+      .filter((r: Record<string, unknown>) => Boolean(r.drafted_at) === wanted)
+      .map((r: Record<string, unknown>) => Date.parse(r.posted_at as string));
+  assert(
+    Math.min(...whenever(true)) > Math.max(...whenever(false)),
+    "a post was drafted while a NEWER one was left waiting, which is the fault this replaced",
+  );
   assertEquals(out.remaining, 7);
+  assertEquals(out.aged_out, 0, "nothing here is outside the window");
 
   /*
-   * And the SECOND run takes the next three. Unordered or newest-first, a backlog means the same
-   * head is re-read on every run and the oldest post never gets a comment at all — the bug
-   * worker-metrics and worker-publish both carry a comment about.
+   * And the SECOND run takes the next three down. The queue still advances — what changed is which
+   * end it advances from.
    */
   const second = fakeWriter(2);
   const out2 = await draftWaiting(db, second.write);
   assertEquals(second.seen, ["a04", "a05", "a06"], `got ${second.seen.join(",")}`);
   assertEquals(out2.posts, 3);
   assertEquals(db.tables.comment_options.length, 12);
+});
+
+Deno.test("a post older than the window is never drafted, however empty the queue is", async () => {
+  /*
+   * HIS FIRST COMPLAINT, AS A TEST.
+   *
+   * On 29 November he had been offered comments on posts from 24 February, 13 May, 12 August,
+   * 18 August and 29 September, while the people he watches had posted on the 27th. The stored
+   * recent posts were there — this is not a scraping fault. The queue simply read from the other
+   * end, and three per run against a backlog of 37 meant February was where it had got to.
+   *
+   * The old post must not be drafted even though NOTHING else is waiting and the cap has room,
+   * because "there is nothing better to do" is exactly the reasoning that produced a comment on a
+   * nine-month-old post.
+   */
+  const db = fakeDb({
+    creator_posts: [postRow(1_000), postRow(2_200)],
+    settings: [setting("comment_posts_per_run", 3), setting("comment_options_per_post", 1)],
+  });
+
+  const writer = fakeWriter(1);
+  const out = await draftWaiting(db, writer.write);
+
+  assertEquals(writer.seen, [], "a post weeks old was drafted because the queue was otherwise empty");
+  assertEquals(out.posts, 0);
+  assertEquals(out.options, 0);
+  assertEquals(out.remaining, 0, "an out-of-window post counted as still waiting");
+  assertEquals(out.aged_out, 2, "the aged-out posts were not reported, so the queue looks empty");
+  assert(
+    db.tables.creator_posts.every((r: Record<string, unknown>) => r.drafted_at === null),
+    "an aged-out post was stamped as drafted, which would be a lie about what happened to it",
+  );
+});
+
+Deno.test("a creator added today does not get their back catalogue commented on", async () => {
+  /*
+   * What produced the February comments: `ralphbarsi` was added on 23 November and his whole
+   * visible history came with him, so the queue had ten months of posts to work through.
+   *
+   * There is no separate rule for this and there does not need to be — the window settles it. The
+   * test exists because the fix was described as needing two rules, and one of them turned out to
+   * be a consequence of the other. Asserting it is how that stays true.
+   */
+  const db = fakeDb({
+    creator_posts: [
+      postRow(2),           // posted since they were added
+      postRow(24 * 40),     // forty days of history
+      postRow(24 * 200),    // and two hundred
+    ],
+    settings: [setting("comment_posts_per_run", 5), setting("comment_options_per_post", 1)],
+  });
+
+  const writer = fakeWriter(1);
+  const out = await draftWaiting(db, writer.write);
+
+  assertEquals(writer.seen, ["a02"], `only the recent post may be drafted, got ${writer.seen}`);
+  assertEquals(out.aged_out, 2);
+});
+
+Deno.test("an option citing a number that is not in the post is never offered", async () => {
+  /*
+   * HIS SECOND COMPLAINT, AS A TEST, AND THE REASON IT IS A DROP RATHER THAN A FLAG.
+   *
+   * Josh, 29 November 2026: *"They make up numbers... A comment goes out under my name with
+   * nothing checking it, so I don't want any number in one that I haven't given the system."*
+   *
+   * `review` has flagged this since 19 November and the flag was advisory, so the option was still
+   * written to `comment_options` and still read out to him. Of the 36 waiting on 30 November, 24
+   * carried a flag. A queue where two thirds of the rows need him to make a judgement is a queue
+   * he stops reading, which is the thing the cap exists to prevent in the first place.
+   *
+   * So the row is not written at all — and the run SAYS SO, because a discarded option and an
+   * option that was never written look identical in an empty table. `dropped_why` carries the
+   * detail so the reason survives without the row.
+   */
+  const db = fakeDb({
+    creator_posts: [postRow(1, { text: "Ramp time is the constraint nobody models properly." })],
+    settings: [setting("comment_posts_per_run", 1), setting("comment_options_per_post", 2)],
+  });
+
+  const out = await draftWaiting(db, () =>
+    Promise.resolve([
+      {
+        body: "The ramp assumption is the one I would push on. Most teams lose 18 days there " +
+          "before anyone notices.",
+        why: "a specific benchmark [his_number]",
+      },
+      {
+        body: "The ramp assumption is the one I would push on. What did the first quarter " +
+          "actually look like against it?",
+        why: "a question that costs them nothing to answer",
+      },
+    ]));
+
+  assertEquals(out.options, 1, "the option carrying an unsourced figure was still offered");
+  assertEquals(out.dropped, 1, "the discard was not counted, so the run cannot report it");
+  assertEquals(db.tables.comment_options.length, 1);
+  assert(
+    !JSON.stringify(db.tables.comment_options).includes("18 days"),
+    "the invented figure reached the table Josh is read from",
+  );
+  assert(
+    out.dropped_why.some((d: string) => /18/.test(d)),
+    `the reason for the discard does not name the figure: ${JSON.stringify(out.dropped_why)}`,
+  );
+
+  // The post is still stamped. One bad option is not a reason to re-draft the whole post tomorrow
+  // for the same money and, most likely, the same invented number.
+  assert(db.tables.creator_posts[0].drafted_at, "the post was left to be drafted again");
+});
+
+Deno.test("a post whose date could not be read is not drafted, and is counted", async () => {
+  /*
+   * A REAL LOSS, ASSERTED SO IT IS NOT A SURPRISE.
+   *
+   * `.gte("posted_at", cutoff)` excludes nulls, so a post we could not date can no longer be
+   * commented on at all. That is the right side to err on when the whole requirement is recency —
+   * nothing can assert a null date is recent — but it is a behaviour change, and the previous
+   * ordering deliberately sorted nulls to one end rather than dropping them.
+   *
+   * So it must be COUNTED. If undated posts ever became common, `still_waiting: 0` with a pile of
+   * them would otherwise read as a quiet week.
+   */
+  const db = fakeDb({
+    creator_posts: [postRow(1, { activity_id: "undated", posted_at: null })],
+    settings: [setting("comment_posts_per_run", 3)],
+  });
+
+  const writer = fakeWriter(1);
+  const out = await draftWaiting(db, writer.write);
+
+  assertEquals(writer.seen, [], "a post with no date was drafted as though it were recent");
+  assertEquals(out.undated, 1, "the undated post was not reported anywhere");
+  assertEquals(out.remaining, 0);
 });
 
 Deno.test("a post with nothing worth saying is still stamped, and costs nothing twice", async () => {

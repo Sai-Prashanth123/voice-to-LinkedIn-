@@ -25,6 +25,32 @@ import { needsAClearanceDecision } from "../../supabase/functions/_shared/names.
 import { isSupplied, renderLibrary } from "../../supabase/functions/_shared/views.ts";
 import { COMMENT_SYSTEM } from "../../supabase/functions/_shared/prompts.ts";
 
+/**
+ * How old a post may be and still have its comments offered to him. Hours.
+ *
+ * THE OWNER OF THIS NUMBER IS `COMMENT_MAX_AGE_HOURS` IN engage.ts, which decides what gets
+ * drafted. This is the read side of the same rule, and the two must agree or he is offered
+ * comments the poll would no longer write, or denied ones it just wrote.
+ *
+ * It is a second copy rather than an import because engage.ts pulls in the Supabase client and the
+ * scraping module, and this file runs under Node. `comment-window-agrees.test.mjs` fails if the
+ * two literals drift, which is the guard that makes the copy safe — the same arrangement
+ * `needsAClearanceDecision` has, minus the luxury of a shared module.
+ */
+const COMMENT_WINDOW_HOURS = 72;
+
+/**
+ * One setting, read the way getSetting reads it, with the same fallback.
+ *
+ * A third copy of four lines, alongside brief.mjs and mode.mjs. Deliberate: each is next to the
+ * code that uses it and none of them can disagree about anything, because the row is the source
+ * and the fallback is passed in by the caller.
+ */
+async function setting(db, key, fallback) {
+  const [row] = await db.select("settings", { select: "value", key: `eq.${key}`, limit: 1 });
+  return row?.value ?? fallback;
+}
+
 /*
  * TWO FIELDS ADDED HERE BECAUSE NOTHING HAD EVER SELECTED THEM.
  *
@@ -471,10 +497,13 @@ export const readTools = [
         "carrying the post itself and its URL so he can read what is being replied to. Use it " +
         "when he asks what is waiting, or after system_status reports comments ready.\n\n" +
         "THESE ARE UNCHECKED. No gate, no claim ledger and no shingle guard reads a comment — " +
-        "those all read drafts. Any `flags` on an option are what three cheap deterministic " +
-        "checks caught, and an empty flag list is NOT a safety certificate: the thing that " +
-        "actually identifies a client is a figure plus a niche plus a date, and no string search " +
-        "finds that. Read any number in a comment before he uses it.\n\n" +
+        "those all read drafts. Any `flags` on an option are what a handful of cheap " +
+        "deterministic screens caught, and an empty flag list is NOT a safety certificate: the " +
+        "thing that actually identifies a client is a figure plus a niche plus a date, and no " +
+        "string search finds that.\n\n" +
+        "Options carrying a figure that is not in the post being replied to are no longer offered " +
+        "at all — Josh, 29 November 2026: \"I don't want any number in one that I haven't given " +
+        "the system.\" So a number appearing here came from the post. Read it to him anyway.\n\n" +
         "He pastes the one he wants into LinkedIn himself; nothing here posts. Call " +
         "record_comment_used afterwards for the one he left AND the ones he passed over, or there " +
         "is no signal at all about which comments are worth writing.",
@@ -487,13 +516,62 @@ export const readTools = [
     },
     async handler(args, { db }) {
       const limit = args.limit ?? 12;
-      const query = {
+
+      /*
+       * ORDERED AND FILTERED BY THE POST'S DATE, NOT THE OPTION'S.
+       *
+       * This read `order: "created_at.desc"` on `comment_options` — when the OPTION was drafted.
+       * So a comment written this morning about a post from 24 February sat at the top of the
+       * list, and that is the read-side half of what Josh reported on 29 November: *"They're on
+       * old posts, not new ones... the newest post with comments is from 10 November, while the
+       * people I'm watching have posted as recently as the 27th."*
+       *
+       * worker-engage no longer DRAFTS outside the window, but 36 options already exist on posts
+       * weeks to months old. Suppressing them here is what stops him being read them, and it is
+       * the honest way to do it: nothing is deleted and nothing is marked `discarded`, because
+       * `discarded` means HE passed it over and he never saw most of these. Writing that would
+       * corrupt the only signal this feature has about whether it is worth running.
+       *
+       * The window is read from the same setting worker-engage uses, so changing it moves both.
+       */
+      const hours = Number(await setting(db, "comment_post_max_age_hours", COMMENT_WINDOW_HOURS));
+      const cutoff = new Date(Date.now() - hours * 3_600_000).toISOString();
+
+      const fresh = await db.select("creator_posts", {
+        select: "activity_id,handle,author_name,url,posted_at,text",
+        posted_at: `gte.${cutoff}`,
+        order: "posted_at.desc",
+        limit: 60,
+      });
+
+      const optionQuery = {
         select: "id,activity_id,body,why,flags,status,created_at",
         order: "created_at.desc",
-        limit,
+        limit: 200,
       };
-      if (!args.include_decided) query.status = "eq.offered";
-      const options = await db.select("comment_options", query);
+      if (!args.include_decided) optionQuery.status = "eq.offered";
+      const all = await db.select("comment_options", optionQuery);
+
+      const inWindow = new Set(fresh.map((p) => p.activity_id));
+      const stale = all.filter((o) => !inWindow.has(o.activity_id)).length;
+      // Newest post first, and within a post the order it was drafted in.
+      const order = new Map(fresh.map((p, i) => [p.activity_id, i]));
+      const options = all
+        .filter((o) => inWindow.has(o.activity_id))
+        .sort((a, b) => order.get(a.activity_id) - order.get(b.activity_id))
+        .slice(0, limit);
+
+      if (options.length === 0 && stale > 0) {
+        return {
+          options: [],
+          waiting: 0,
+          suppressed_as_stale: stale,
+          means: `Nothing is waiting on a post from the last ${hours} hours. ${stale} option(s) ` +
+            `are held against older posts and are not offered — a comment on a three-week-old ` +
+            `post does nothing, which is why the poll no longer writes them. They are not ` +
+            `deleted and nothing has been recorded against them as his decision.`,
+        };
+      }
 
       if (options.length === 0) {
         const watched = await db.select("creators", { select: "handle", active: "eq.true", limit: 1 });
@@ -507,14 +585,14 @@ export const readTools = [
         };
       }
 
-      // The posts these reply to, in one read rather than one per option.
+      /*
+       * The posts are already in hand — `fresh` was read first so the window could be applied —
+       * so the second query this used to make is gone. One read of a table is also one answer: the
+       * old pair could disagree if a post was stored between them, and the grouping then showed
+       * "no longer readable" for a post that was there all along.
+       */
       const ids = [...new Set(options.map((o) => o.activity_id))];
-      const posts = await db.select("creator_posts", {
-        select: "activity_id,handle,author_name,url,posted_at,text",
-        activity_id: "in.(" + ids.map((i) => '"' + i + '"').join(",") + ")",
-        limit: ids.length,
-      });
-      const byId = new Map(posts.map((p) => [p.activity_id, p]));
+      const byId = new Map(fresh.map((p) => [p.activity_id, p]));
 
       const grouped = ids.map((id) => {
         const post = byId.get(id);
@@ -545,12 +623,22 @@ export const readTools = [
         waiting: options.length,
         posts: grouped.length,
         flagged,
+        window_hours: hours,
+        /*
+         * Reported even when it is zero, because "none were held back" and "this field does not
+         * exist" read the same to somebody who does not know to look. On 30 November this is 36.
+         */
+        suppressed_as_stale: stale,
         groups: grouped,
         means: "Unchecked drafts. " +
           (flagged > 0
             ? flagged + " of " + options.length + " carry a flag — read it and decide; nothing " +
               "is blocked. "
             : "None carry a flag, which is not the same as being safe to post. ") +
+          (stale > 0
+            ? stale + " further option(s) are held against posts older than " + hours +
+              " hours and are not offered. "
+            : "") +
           "Read him the comment and the one line on why it is his, then record_comment_used for " +
           "whichever way he goes.",
       };
@@ -595,8 +683,24 @@ export const readTools = [
         voice_guide_supplied: Boolean(visible.voice_guide),
         nothing_checks_this:
           "No gate, no claim ledger and no shingle guard reads a comment — they all read drafts. " +
-          "If you are writing this in a session you are the only check there is. Any number you " +
-          "cannot source is one to write around, because he pastes this straight into LinkedIn.",
+          "If you are writing this in a session you are the only check there is, because the " +
+          "deterministic screens live in worker-engage and do not run here.",
+        /*
+         * Stated separately from `nothing_checks_this`, and in his words, because the two are
+         * different facts: one is about what does not run, this is about what the rule now IS.
+         *
+         * The worker DISCARDS an option carrying a figure that is not in the post. A session
+         * cannot discard anything — it hands the comment to him — so here the rule has to be
+         * carried by whoever is writing, which is the reader of this field.
+         */
+        no_figures:
+          "Do not put a number in a comment unless it appears in the post being replied to. Not " +
+          "percentages, counts, durations, money, or a quantity written as a word. Josh, " +
+          "29 November 2026: \"A comment goes out under my name with nothing checking it, so I " +
+          "don't want any number in one that I haven't given the system.\" Six invented figures " +
+          "reached him in the fortnight before he said that, and only one had been flagged. " +
+          "worker-engage now drops such an option before he sees it; in a session nothing will, " +
+          "so this one is on you.",
       };
     },
   },

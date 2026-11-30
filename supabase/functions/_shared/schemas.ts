@@ -317,11 +317,29 @@ export const CommentOptionsSchema = z.object({
         why: z
           .string()
           .describe(
-            "One line on why this one is his to leave rather than anyone's — the number he has, " +
-              "the case the post missed, the thing he has run. Not a summary of the comment.",
+            "One line on why this one is his to leave rather than anyone's — the case the post " +
+              "missed, the mechanism behind it, the thing he has run. Not a summary of the " +
+              "comment, and not a figure.",
           ),
+        /*
+         * `his_number` WAS ONE OF THESE, AND JOSH DIAGNOSED IT HIMSELF.
+         *
+         * 29 November 2026: *"It's asked for a 'his number' kind of comment, so it invents one."*
+         * He is right, and it is structural rather than a lapse by the model. The options must
+         * differ across the set, so asking for three from a list of four containing `his_number`
+         * is asking for one comment built on a figure — and nothing has ever given this writer a
+         * ledger of his figures, so the only way to satisfy it is to make one up. Six did.
+         *
+         * `mechanism` replaces it: the same specificity, drawn from how the motion works rather
+         * than from a number nobody can source. The deterministic check in `engage.ts` now
+         * discards an unsourced figure outright, so leaving the angle in place would have produced
+         * a run that wrote three options and offered two, every time, for ever.
+         *
+         * `angle` is folded into `why` when the row is written and is not a column, so retiring a
+         * value here needs no migration and leaves the old rows readable.
+         */
         angle: z
-          .enum(["his_number", "disagreement", "uncovered_case", "question"])
+          .enum(["mechanism", "disagreement", "uncovered_case", "question"])
           .describe(
             "Which of the four kinds this is. Two options sharing an angle are one option, so " +
               "these should differ across the set.",

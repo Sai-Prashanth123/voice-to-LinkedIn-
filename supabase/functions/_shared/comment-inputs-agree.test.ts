@@ -88,13 +88,22 @@ Deno.test("the deliberate absences are absent", () => {
 
 Deno.test("the prompt carries the rules that have no other enforcement", () => {
   /*
-   * Three instructions that are the ONLY thing standing where a mechanism would normally be. There
-   * is no claim ledger on a comment, no shingle guard covering the person being replied to, and no
+   * Instructions that are the ONLY thing standing where a mechanism would normally be. There is no
+   * claim ledger on a comment, no shingle guard covering the person being replied to, and no
    * length check before it reaches him — worker-engage flags the last one but does not block it.
+   *
+   * THE FIGURE RULE IS NO LONGER ONE OF THEM, which is why its heading changed on 30 November.
+   * "NEVER INVENT ANYTHING" was a request; an unsourced figure is now discarded by `review` before
+   * the option is written. So the prompt's job here is no longer to be the guard — it is to stop
+   * the writer spending a model call on an option that will be thrown away, and to say that
+   * plainly rather than hedging it as "if you are not certain".
    */
   const system = COMMENT_SYSTEM("");
   assertStringIncludes(system, "Could anyone else have left this comment");
-  assertStringIncludes(system, "NEVER INVENT ANYTHING");
+  assertStringIncludes(system, "NO FIGURES");
+  // The enforcement, stated as enforcement. A prompt that asks nicely for this produced six
+  // invented numbers in a fortnight.
+  assertStringIncludes(system, "discarded without being");
   assertStringIncludes(system, "NEVER NAME A CLIENT");
   assertStringIncludes(system, "TAKE THE SHAPE, NEVER THE WORDS");
   // And that returning nothing is allowed, or the model will invent an angle to fill the list.

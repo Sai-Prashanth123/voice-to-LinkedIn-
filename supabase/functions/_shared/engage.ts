@@ -75,9 +75,10 @@ import { isRealName } from "../_shared/names.ts";
  * here. Deno loads a dependency-light .mjs the same way cc-submit loads build-stamp.mjs.
  */
 import {
+  collectConsoleHarvest,
   fetchFromApify,
-  fetchFromConsole,
   normaliseRows,
+  submitConsoleHarvest,
 } from "../../../scripts/lib/harvest.mjs";
 
 /**
@@ -139,9 +140,63 @@ const HARVEST_BUDGET_MS = 140_000;
  * plus a margin — not a guess at where the isolate dies, which nothing here can measure, but a size
  * small enough that being wrong about it costs one run rather than the whole list.
  *
- * Raising it is the wrong lever if runs start vanishing again; the right one is lowering it.
+ * THIS NOW APPLIES ONLY TO THE APIFY PATH, which is synchronous and is the fallback. The console
+ * path submits a job and collects it on a later run, so it waits for nothing and takes everybody —
+ * see `consoleTwoPhase`. A batch is a concession to a deadline, and on that path there is no
+ * longer a deadline to concede to.
+ *
+ * Raising it is still the wrong lever if the Apify path starts vanishing; the right one is lowering
+ * it, or making that path two-phase too.
  */
 export const POLL_BATCH = 3;
+
+/**
+ * The event that records a submitted console job, and the only thing that can find it again.
+ *
+ * Named differently from the corpus worker's `corpus_job_submitted` deliberately: both run on this
+ * project and settle jobs by id, so sharing a kind would let the corpus collect the poll's job and
+ * file its rows as reference-writer posts.
+ */
+export const POLL_JOB_SUBMITTED = "creator_poll_job_submitted";
+
+/**
+ * How long a run may wait for the job it just submitted before leaving it for the next one.
+ *
+ * Under HARVEST_BUDGET_MS, so running out here is never what kills the run. Finishing inside one
+ * run is a bonus, not the design — the job id is on record either way.
+ */
+const POLL_OPPORTUNISTIC_MS = 90_000;
+
+/**
+ * How old a post may be and still be worth a comment.
+ *
+ * Josh, 29 November 2026: *"I need comments on posts from the last day or two. A comment on a
+ * three-week-old post doesn't do much."* He had been sent options on posts from 24 February,
+ * 13 May, 12 August, 18 August and 29 September, and the newest post he had a comment for was
+ * 11 November while the people he watches had posted on the 27th.
+ *
+ * THE CAUSE WAS NOT THE SCRAPER. `creators.last_seen_posted_at` showed the recent posts had been
+ * fetched and stored — Kyle Asay the 27th, Jen Allen-Knuth and KD Dorsey the 25th. The queue read
+ * OLDEST FIRST, deliberately, so that a backlog drains instead of re-reading its own head. That is
+ * right for a draft queue and wrong for this one: a comment's value is gone in about two days, so
+ * the oldest item is not the most urgent, it is the one worth least. Adding `ralphbarsi` on
+ * 23 November stored his whole visible history and the queue had been working forwards from
+ * February ever since.
+ *
+ * So this is a WINDOW, not an ordering tweak. Both halves matter:
+ *
+ *   - newest first, so the 27th is drafted before the 11th;
+ *   - and a floor, so the February post is never drafted at all, however long the queue is.
+ *
+ * It also settles the back-catalogue problem without a second rule: a creator added today brings
+ * ten months of history with them, and all but the last three days of it is already out of window.
+ *
+ * 72 hours is his "day or two" plus a margin for the poll's own failure rate — three quarters of
+ * scheduled runs brought nothing back over the eight days to 30 November, so a post can easily be
+ * two days old before the first run that could have seen it succeeds. Overridable with the
+ * `comment_post_max_age_hours` setting, because the right number here is his, not ours.
+ */
+export const COMMENT_MAX_AGE_HOURS = 72;
 
 /** Sentence-count band from the skill: "Two to five sentences is the band that gets read". */
 const MIN_SENTENCES = 2;
@@ -324,8 +379,34 @@ export async function creatorsDueForPoll(
   return { list, activeTotal: count ?? list.length };
 }
 
+/**
+ * Everybody on his list, in one read.
+ *
+ * The console path submits one job for all of them, so there is nothing to choose between and no
+ * rotation to get wrong. Ordered by handle rather than by `last_polled_at` because the order is
+ * now cosmetic — every run takes the whole list — and an order that looks like a priority when it
+ * is not is how `corpus_started` came to name a batch nobody fetched.
+ */
+export async function activeCreators(db: SupabaseClient): Promise<Creator[]> {
+  const { data, error } = await db
+    .from("creators")
+    .select("handle, display_name, profile_url")
+    .eq("active", true)
+    .order("handle", { ascending: true });
+  if (error) throw new Error(`could not read creators: ${error.message}`);
+  return (data ?? []) as Creator[];
+}
+
 export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor): Promise<Response> {
-  const { list, activeTotal } = await creatorsDueForPoll(db);
+  const consoleKey = secret("XP_API_KEY");
+  const everyone = await activeCreators(db);
+  const activeTotal = everyone.length;
+  /*
+   * The console takes everybody; Apify is synchronous and still takes a batch. `list` is what this
+   * run submits, and `polled` below is what it actually got an answer FOR — which on the console
+   * path is the previous run's job and is not the same set.
+   */
+  const list = consoleKey ? everyone : (await creatorsDueForPoll(db)).list;
 
   /*
    * THE OFF STATE. No fetch, no model call, no notice — and an event, because "it ran and there was
@@ -359,6 +440,17 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
    */
   let harvest: { rows: unknown[]; source: string } | null = null;
   let harvestError: string | null = null;
+  /*
+   * WHO WAS ACTUALLY READ, which on the console path is not who was submitted.
+   *
+   * `last_polled_at` is stamped from this and nothing else. Stamping the submitted list would
+   * claim a creator had been read the moment a job was accepted, and a job the scraper later
+   * refuses would leave seven creators marked as read with nothing stored — the same class of
+   * fault as a start event naming a batch that was never fetched.
+   */
+  let polled: string[] = [];
+  let collectedJob: number | string | null = null;
+  let submittedJob: number | string | null = null;
   try {
     /*
      * THE BUDGET BELONGS ON THE HARVEST, NOT ON THE WHOLE RUN.
@@ -371,7 +463,29 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
      * With it here, both shapes of failure arrive at the same catch, and the drafting below is
      * reached either way. Drafting needs no scraper, so nothing it does should depend on one.
      */
-    harvest = await withBudget(harvestFor(list, db), HARVEST_BUDGET_MS, "the harvest");
+    if (consoleKey) {
+      const run = await withBudget(
+        consoleTwoPhase(db, everyone, {
+          key: consoleKey,
+          base: secret("XP_BASE") ?? undefined,
+        }),
+        HARVEST_BUDGET_MS,
+        "the harvest",
+      );
+      collectedJob = run.collectedJob;
+      submittedJob = run.submittedJob;
+      polled = run.polled;
+      /*
+       * `null` when nothing was collected, which is the FIRST RUN and every run whose predecessor
+       * is still in flight. That is not a failure and must not be reported as one: a job was
+       * submitted and the next run will have it. `harvest` stays null so nothing is stamped and
+       * nothing is stored, and the event below says which job it is waiting on.
+       */
+      harvest = collectedJob !== null ? { rows: run.rows, source: run.source } : null;
+    } else {
+      harvest = await withBudget(harvestFor(list, db), HARVEST_BUDGET_MS, "the harvest");
+      polled = list.map((c) => c.handle);
+    }
   } catch (err) {
     harvestError = err instanceof Error ? err.message : String(err);
   }
@@ -386,11 +500,19 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
     // "nobody posted" become the same observation. Only on a harvest that actually answered: a
     // stamp after a failed fetch would claim they had been read.
     const polledAt = new Date().toISOString();
-    for (const c of list) {
-      await db.from("creators").update({ last_polled_at: polledAt }).eq("handle", c.handle);
+    for (const handle of polled) {
+      await db.from("creators").update({ last_polled_at: polledAt }).eq("handle", handle);
     }
 
-    const allowed = Object.fromEntries(list.map((c) => [c.handle, c.display_name ?? c.handle]));
+    /*
+     * ATTRIBUTION IS GIVEN THE WHOLE LIST, not the handles this job covered.
+     *
+     * A profile fetch returns that person's feed, and sometimes a post in it was written by
+     * somebody else Josh also watches — 3 of 11 rows on 3 November were by other people. Narrowing
+     * this to the collected set would file a watched creator's own post as a stranger's and drop
+     * it. The corpus worker gives `normaliseRows` all nine writers for exactly this reason.
+     */
+    const allowed = Object.fromEntries(everyone.map((c) => [c.handle, c.display_name ?? c.handle]));
     ({ rows, foreign, unmapped } = normaliseRows(harvest.rows, allowed) as
       { rows: HarvestedPost[]; foreign: number; unmapped: string[] });
 
@@ -400,11 +522,19 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
   const drafted = await draftWaiting(db, write);
 
   await logEvent(db, "creator_poll_ran", "info", {
-    creators: list.length,
+    creators: polled.length,
     // Both numbers, because "polled 3" alone cannot be read as either "that is everyone" or "there
     // are nine more waiting". A run that covered part of the list has to say so.
     active_total: activeTotal,
-    creators_left_for_next_run: Math.max(0, activeTotal - list.length),
+    creators_left_for_next_run: Math.max(0, activeTotal - polled.length),
+    /*
+     * The two job ids, because on this path the run that submits and the run that collects are
+     * different runs. Without them a reader cannot tell "nothing came back" from "the thing that
+     * came back belonged to a job submitted two runs ago", and the first is a fault while the
+     * second is the design working.
+     */
+    collected_job: collectedJob,
+    submitted_job: submittedJob,
     source: harvest?.source ?? "none",
     harvest_error: harvestError,
     rows_returned: harvest?.rows.length ?? 0,
@@ -415,6 +545,16 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
     posts_drafted: drafted.posts,
     options_written: drafted.options,
     still_waiting: drafted.remaining,
+    /*
+     * The window, and what it excluded. `still_waiting` counts only posts still worth commenting
+     * on, so without these three it would look like the queue had emptied when in fact most of it
+     * aged out — and on 30 November that difference is 37 posts.
+     */
+    window_hours: drafted.window_hours,
+    options_discarded: drafted.dropped,
+    discarded_because: drafted.dropped_why,
+    too_old_to_comment_on: drafted.aged_out,
+    undated_so_not_eligible: drafted.undated,
   });
 
   if (drafted.options > 0) await announce(db, drafted);
@@ -445,13 +585,23 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
     drafted: drafted.posts,
     options: drafted.options,
     still_waiting: drafted.remaining,
+    discarded: drafted.dropped,
+    too_old_to_comment_on: drafted.aged_out,
     means: harvestError
       ? `The scraper did not answer, so nothing new was collected. ${drafted.options} option(s) ` +
         `were drafted from posts already stored.`
       : drafted.options > 0
       ? `${drafted.options} comment option(s) are waiting for Josh.`
+      : drafted.dropped > 0
+      // Said separately, because "nothing was worth a comment" would be wrong: something was
+      // written and then thrown away for carrying a number he never gave.
+      ? `${drafted.dropped} option(s) were written and discarded for citing a figure that is ` +
+        `in neither the post nor anything he has given this system.`
       : stored.inserted > 0
       ? "New posts were stored but nothing was worth a comment."
+      : drafted.aged_out > 0
+      ? `Nothing inside the last ${drafted.window_hours} hours. ${drafted.aged_out} stored ` +
+        `post(s) are older than that and will not be commented on.`
       : "Nobody on his list has posted anything new.",
   });
 }
@@ -466,15 +616,206 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
  * throws on an empty result precisely so that a run like the third one hands over instead of
  * reporting that nobody posted. Without this, a flap is indistinguishable from a quiet day.
  */
+/**
+ * The console job submitted by an earlier run that nothing has collected yet.
+ *
+ * Mirrors `pendingConsoleJob` in corpus.ts, where this arrangement is already proven — and the
+ * reasoning there applies here with a measurement of its own. Over the eight days to 30 November
+ * the poll started twelve scheduled runs: **three brought posts back, four reported a backend
+ * refusal, and five left a `creator_poll_started` with no finish of any kind beside it.** Those
+ * five are the 150s kill landing mid-wait, and they are why Josh could say *"Mike Groeneveld
+ * hasn't been polled since 20 November"* while the schedule was running twice a day.
+ *
+ * A job that is submitted and not waited for cannot be lost that way. The id is written down
+ * before anything blocks, so an isolate torn down a second later costs nothing.
+ */
+export async function pendingPollJob(
+  db: SupabaseClient,
+): Promise<{ jobId: number | string; handles: string[] } | null> {
+  const { data: submitted, error } = await db
+    .from("system_events")
+    .select("detail")
+    .eq("kind", POLL_JOB_SUBMITTED)
+    .order("id", { ascending: false })
+    .limit(10);
+  if (error || !submitted?.length) return null;
+
+  const { data: finished } = await db
+    .from("system_events")
+    .select("detail")
+    .in("kind", ["creator_poll_collected", "creator_poll_job_failed"])
+    .order("id", { ascending: false })
+    .limit(40);
+
+  /*
+   * An outcome with no `job` settles NOTHING. Every `creator_poll_failed` filed before today
+   * carries no job id — there are several in the live log — and if a missing id matched, the first
+   * of those would settle a job that is still running and its rows would be dropped on the floor.
+   * The same trap was found in the corpus worker's tests before it could happen there.
+   */
+  const settled = new Set(
+    (finished ?? [])
+      .map((r) => (r as { detail?: { job?: unknown } }).detail?.job)
+      .filter((j) => j !== null && j !== undefined)
+      .map(String),
+  );
+
+  for (const row of submitted) {
+    const detail = (row as { detail?: { job?: unknown; handles?: unknown } }).detail ?? {};
+    const jobId = detail.job;
+    if (jobId === null || jobId === undefined) continue;
+    if (settled.has(String(jobId))) continue;
+    return {
+      jobId: jobId as number | string,
+      handles: Array.isArray(detail.handles) ? detail.handles.map(String) : [],
+    };
+  }
+  return null;
+}
+
+/**
+ * Collect the job an earlier run submitted, then submit one for everybody.
+ *
+ * WHY THE BATCH IS NOW EVERYONE
+ *
+ * `POLL_BATCH = 3` existed solely because the run had to wait for the scraper inside an isolate
+ * that dies at 150s. Nothing waits here, so there is nothing for a batch to protect — and a batch
+ * is expensive in the one currency that matters to this feature. Three of seven creators per run,
+ * against a success rate of one run in four, meant a given creator was successfully read about
+ * once a week. A 72-hour comment window on top of that would have left Josh with almost nothing:
+ * the window fix needs this one to deliver anything at all.
+ *
+ * One job for seven profiles is also cheaper than three jobs for seven, and the corpus worker has
+ * already run nine profiles in a single job — 273s, 76 posts, and it completed, because nobody was
+ * waiting for it.
+ *
+ * `handles` on the submitted event is what the next run uses to stamp `last_polled_at`. It must be
+ * the list ACTUALLY SUBMITTED and nothing else: the corpus worker filed a start event naming one
+ * batch while submitting another, and the rotation then marked writers attempted that were never
+ * fetched. Here the event is written immediately after the submit call that produced the id.
+ */
+async function consoleTwoPhase(
+  db: SupabaseClient,
+  everyone: Creator[],
+  // `base` is PRESENT and possibly undefined, not optional. The .mjs reads it off the object, so
+  // an optional property fails to typecheck against it — corpus.ts builds its creds the same way.
+  creds: { key: string; base: string | undefined },
+): Promise<{
+  rows: unknown[];
+  source: string;
+  polled: string[];
+  collectedJob: number | string | null;
+  submittedJob: number | string | null;
+}> {
+  const out = {
+    rows: [] as unknown[],
+    source: "console",
+    polled: [] as string[],
+    collectedJob: null as number | string | null,
+    submittedJob: null as number | string | null,
+  };
+
+  // ── 1. Collect what is already waiting ──────────────────────────────────
+  const pending = await pendingPollJob(db);
+  if (pending) {
+    const got = await collectConsoleHarvest({ jobId: pending.jobId, ...creds });
+    if (!got.done) {
+      await logEvent(db, "creator_poll_job_waiting", "info", {
+        job: pending.jobId,
+        status: got.status,
+        means: "The job an earlier run submitted has not finished. Nothing is lost and no new job " +
+          "is submitted on top of it — the next run collects this one.",
+      });
+      return out;
+    }
+    if (!got.won) {
+      /*
+       * Settled against its id, so the next run does not chase it again. Four of twelve runs in
+       * the week to 30 November were refusals like this; without an id to settle, each one would
+       * be retried by every later run instead of being written off.
+       */
+      await logEvent(db, "creator_poll_job_failed", "warn", {
+        job: pending.jobId,
+        handles: pending.handles,
+        error: `job ${pending.jobId} ${got.status}: ${got.error}`,
+        means: "The scraper refused this job. A fresh one is submitted below, so a refusal costs " +
+          "one cycle rather than stalling the list.",
+      });
+    } else {
+      out.rows = got.rows;
+      out.polled = pending.handles;
+      out.collectedJob = pending.jobId;
+      await logEvent(db, "creator_poll_collected", "info", {
+        job: pending.jobId,
+        handles: pending.handles,
+        rows: got.rows.length,
+      });
+    }
+  }
+
+  // ── 2. Submit the next one, and record it before anything can kill us ───
+  const handles = everyone.map((c) => c.handle);
+  const { jobId } = await submitConsoleHarvest({
+    profileUrls: everyone.map((c) => c.profile_url),
+    ...creds,
+  });
+  out.submittedJob = jobId;
+  await logEvent(db, POLL_JOB_SUBMITTED, "info", {
+    job: jobId,
+    handles,
+    means: "Submitted and deliberately not waited for. Five of twelve scheduled runs in the week " +
+      "to 30 November were killed at 150s while waiting, leaving no outcome at all. The next run " +
+      "collects this job; if this isolate dies now, the work is still on record.",
+  });
+
+  // ── 3. If there is time, finish it now rather than next run ─────────────
+  if (out.collectedJob === null) {
+    try {
+      const landed = await withBudget(
+        (async () => {
+          let got = await collectConsoleHarvest({ jobId, ...creds });
+          while (!got.done) {
+            await new Promise((r) => setTimeout(r, 8_000));
+            got = await collectConsoleHarvest({ jobId, ...creds });
+          }
+          return got;
+        })(),
+        POLL_OPPORTUNISTIC_MS,
+        "waiting for the job just submitted",
+      );
+      if (landed.won) {
+        out.rows = landed.rows;
+        out.polled = handles;
+        out.collectedJob = jobId;
+        await logEvent(db, "creator_poll_collected", "info", {
+          job: jobId,
+          handles,
+          rows: landed.rows.length,
+          means: "Collected inside the same run that submitted it. A bonus, not the design.",
+        });
+      }
+    } catch {
+      /*
+       * Deliberately swallowed, and the only place in this file where that is right.
+       *
+       * Running out of budget here is the EXPECTED path: the job is submitted, its id is on
+       * record, and the next run collects it. Filing an error would train whoever reads these
+       * events to ignore `creator_poll_failed`, which has to keep meaning something.
+       */
+    }
+  }
+
+  return out;
+}
+
 async function harvestFor(
   list: Creator[],
   db: SupabaseClient,
 ): Promise<{ rows: unknown[]; source: string }> {
   const profileUrls = list.map((c) => c.profile_url);
-  const consoleKey = secret("XP_API_KEY");
   const apifyToken = secret("APIFY_TOKEN");
 
-  if (!consoleKey && !apifyToken) {
+  if (!apifyToken) {
     throw new Error(
       "neither XP_API_KEY nor APIFY_TOKEN is in the vault, so there is no way to fetch a post. " +
         "Set one with select vault.create_secret(...).",
@@ -482,13 +823,6 @@ async function harvestFor(
   }
 
   const attempts: Array<{ name: string; run: () => Promise<{ rows: unknown[]; source: string }> }> = [];
-  if (consoleKey) {
-    attempts.push({
-      name: "console",
-      run: () =>
-        fetchFromConsole({ profileUrls, key: consoleKey, base: secret("XP_BASE") ?? undefined }),
-    });
-  }
   if (apifyToken) {
     attempts.push({
       name: "apify",
@@ -580,6 +914,18 @@ interface Drafted {
   remaining: number;
   flagged: number;
   headlines: string[];
+  /**
+   * Options written, then thrown away rather than offered. Reported because a run that discarded
+   * every option it wrote and one that wrote nothing look identical from the outside, and only one
+   * of them means the writer is producing comments Josh has said he will not send.
+   */
+  dropped: number;
+  dropped_why: string[];
+  /** Undrafted posts now past the window. Not a backlog to drain — a backlog to stop counting. */
+  aged_out: number;
+  /** Undrafted posts whose date could not be read, so recency cannot be asserted either way. */
+  undated: number;
+  window_hours: number;
 }
 
 /**
@@ -605,30 +951,65 @@ export async function draftWaiting(
   const cap = Math.max(0, Math.min(configured, HARD_POST_CEILING));
   const wanted = Math.max(1, Number(await getSetting(db, "comment_options_per_post", 3)));
 
-  const out: Drafted = { posts: 0, options: 0, remaining: 0, flagged: 0, headlines: [] };
-  if (cap === 0) return out;
+  const hours = Math.max(
+    1,
+    Number(await getSetting(db, "comment_post_max_age_hours", COMMENT_MAX_AGE_HOURS)),
+  );
+  const cutoff = new Date(Date.now() - hours * 3_600_000).toISOString();
+
+  const out: Drafted = {
+    posts: 0,
+    options: 0,
+    remaining: 0,
+    flagged: 0,
+    headlines: [],
+    dropped: 0,
+    dropped_why: [],
+    aged_out: 0,
+    undated: 0,
+    window_hours: hours,
+  };
 
   /*
-   * Oldest first. Both worker-metrics and worker-publish call this out: unordered, or newest-first,
-   * a backlog means the same head is re-read on every run and the oldest item never goes out at
-   * all. `posted_at` nulls sort last here, which is the right end for a post whose date we could
-   * not read.
+   * NEWEST FIRST, AND ONLY INSIDE THE WINDOW. See COMMENT_MAX_AGE_HOURS for what this replaced and
+   * why the previous ordering was a considered decision that was still wrong here.
+   *
+   * `.gte` on `posted_at` also excludes rows whose date is null, which is deliberate and is NOT
+   * free: a post we could not date can no longer be commented on at all. That is the right side to
+   * err on when the whole requirement is recency — we cannot assert a null date is recent — but it
+   * is a real loss, so it is counted below and reported rather than left to be discovered.
    */
   const { data: waiting, error } = await db
     .from("creator_posts")
     .select("activity_id, handle, author_name, url, posted_at, text")
     .is("drafted_at", null)
-    .order("posted_at", { ascending: true, nullsFirst: false })
+    .gte("posted_at", cutoff)
+    .order("posted_at", { ascending: false })
     .limit(cap);
   if (error) throw new Error(`could not read the queue: ${error.message}`);
 
-  const queue = (waiting ?? []) as StoredPost[];
-  if (queue.length === 0) return out;
+  /*
+   * The three counts are taken whether or not anything is drafted, including when the cap is zero.
+   * They are the only description of the queue's shape Josh ever sees, and "nothing to do" and
+   * "thirty-seven posts, all of them too old to use" are different facts.
+   */
+  const queueCount = () =>
+    db.from("creator_posts").select("activity_id", { count: "exact", head: true })
+      .is("drafted_at", null);
 
-  const { count } = await db
-    .from("creator_posts")
-    .select("activity_id", { count: "exact", head: true })
-    .is("drafted_at", null);
+  const { count: inWindow } = await queueCount().gte("posted_at", cutoff);
+  const { count: agedOut } = await queueCount().lt("posted_at", cutoff);
+  const { count: undated } = await queueCount().is("posted_at", null);
+  out.aged_out = agedOut ?? 0;
+  out.undated = undated ?? 0;
+
+  const queue = (waiting ?? []) as StoredPost[];
+  if (cap === 0 || queue.length === 0) {
+    out.remaining = Math.max(0, inWindow ?? 0);
+    return out;
+  }
+
+  const count = inWindow;
 
   // One library read for the whole run, not one per post. 8.6 says a change reaches the very next
   // draft; a change mid-run reaching three of four comments would be worse than either.
@@ -645,6 +1026,19 @@ export async function draftWaiting(
       for (const o of options) {
         const flags = review(o.body, post.text, banned, figures, o.why);
         if (flags.some((f) => f.flag === "empty")) continue;
+        /*
+         * BLOCKING, not advisory. Only an unsourced figure — see check 4 in `review`, and Josh on
+         * 29 November. `his_experience_invented` stays advisory on purpose: he asked for the
+         * numbers gone and for the experience flags to be USED ("prefer the ones that make the
+         * point in the third person"), and dropping both would leave most runs with nothing to
+         * offer. Widening this is his call, not a tidy-up.
+         */
+        const blocking = flags.filter((f) => f.flag === "figure_not_his");
+        if (blocking.length > 0) {
+          out.dropped++;
+          if (out.dropped_why.length < 10) out.dropped_why.push(blocking[0].detail);
+          continue;
+        }
         kept.push({
           activity_id: post.activity_id,
           body: o.body,
@@ -786,12 +1180,17 @@ export function sentenceCount(text: string): number {
  * What the deterministic checks found. ADVISORY: a flag is a prompt for him, not a verdict, and an
  * empty list must never be read as "safe to post".
  *
- * Three checks, and the reason there are only three. The first two are exact and a model cannot be
- * trusted to do them; the third is a number the skill states. Banned phrases are deliberately NOT
- * here — that section is in the `commenting` library view, so the writer has been told them, and
- * clause 8.7 forbids copying a rule out of the library into code where Josh cannot see or change
- * it. The thing none of these can catch is the composite that actually identifies a company: a
- * figure plus a niche plus a date. No string search will ever find that.
+ * ADVISORY EXCEPT ONE. `figure_not_his` blocks — `draftWaiting` discards the option rather than
+ * offering it — and every other flag is a prompt for him to read. Do not state how many checks
+ * there are: this comment said "three" from the day it was written and there have been five since
+ * 19 November, which is the same defect as a rules document claiming the gate runs eight checks
+ * when it runs ten. Count them below if the number matters.
+ *
+ * Banned phrases are deliberately NOT here — that section is in the `commenting` library view, so
+ * the writer has been told them, and clause 8.7 forbids copying a rule out of the library into
+ * code where Josh cannot see or change it. The thing none of these can catch is the composite that
+ * actually identifies a company: a figure plus a niche plus a date. No string search will ever
+ * find that.
  */
 export function review(
   body: string,
@@ -880,23 +1279,65 @@ export function review(
    * that is reported rather than passed over — a check that did not run is not one that found
    * nothing.
    */
-  if (hisFigures === null) {
-    flags.push({
-      flag: "figures_not_checked",
-      detail: "His own material could not be read, so no figure in this comment was checked " +
-        "against it. NOT a pass — nothing looked. Read any number here out to him before it goes " +
-        "anywhere.",
-    });
-  } else {
+  {
+    /*
+     * WHAT CHANGED ON 30 NOVEMBER, AND WHY THE NOTE ABOVE IS NOW A RECORD OF A FIXED FAULT.
+     *
+     * Everything above was right about its own weakness and it played out exactly as written.
+     * Josh, 29 November 2026, listing what reached him: *"48 hours of latency" and "12%" off the
+     * final deal value across Series B teams, "cut their forecast variance by half", "about 15%
+     * lower" meeting conversion, "20% churn in the BDR team", "18 days" off onboarding ramp. Only
+     * one, a 60%, was flagged as a made-up figure.*
+     *
+     * Six inventions, one flag. The reason is the `hisFigures.has(n)` clause: his material holds
+     * 241 distinct figures, so 12, 15, 18, 20 and half are all pre-cleared by a digit appearing
+     * somewhere in an unrelated note. A whole-corpus match cannot tell "15 appears in his material"
+     * from "15% lower meeting conversion", and the note above says so.
+     *
+     * His rule, same email: *"A comment goes out under my name with nothing checking it, so I
+     * don't want any number in one that I haven't given the system."*
+     *
+     * That is not the test we were applying. "Did he give this number" is per-claim, and a comment
+     * has no claim ledger to hold one — so the only honest version of his rule is the narrow one:
+     * A FIGURE IS ALLOWED IF IT IS IN THE POST BEING REPLIED TO, AND OTHERWISE IT IS NOT. Quoting
+     * their own number back at them is legitimate and common; everything else goes.
+     *
+     * `hisFigures` is still read, and still decides what the detail SAYS, because "this number is
+     * nowhere" and "this number is in his notes but we cannot tell it was meant for this" are
+     * different messages to put in front of him. What it no longer does is grant a pass.
+     *
+     * And this flag now BLOCKS — `draftWaiting` discards the option instead of offering it with a
+     * label. Advisory was the right standing while the check was this weak; it is the wrong one
+     * once the rule is "no number", because a flag he has to act on 24 times is a flag he stops
+     * reading, and he asked for these not to reach him at all.
+     *
+     * WHY `figures_not_checked` IS GONE, rather than kept for safety.
+     *
+     * It existed because the old rule could not run without his material: a failed read meant
+     * nothing had been compared, and saying so was the honest outcome. The new rule needs only the
+     * post being replied to, so the check now runs whether or not that read succeeded, and a flag
+     * reading "NOT a pass — nothing looked" would be false. The read still shapes the DETAIL, and
+     * when it fails the detail says so. A check that did run must not claim it didn't, for the
+     * same reason one that didn't must not claim it did.
+     */
     const theirs = new Set(extractNumbers(postText ?? ""));
-    const unsourced = extractNumbers(text).filter((n) => !hisFigures.has(n) && !theirs.has(n));
+    const unsourced = extractNumbers(text).filter((n) => !theirs.has(n));
     if (unsourced.length > 0) {
+      const inHisNotes = hisFigures ? unsourced.filter((n) => hisFigures.has(n)) : null;
       flags.push({
         flag: "figure_not_his",
-        detail: `Cites ${unsourced.join(", ")}, which appears nowhere in his own material and ` +
-          `nowhere in the post being replied to. A comment goes out in his name: an invented ` +
-          `statistic is the one thing this system exists to prevent, and a comment is the only ` +
-          `route out that has no claim ledger. Check it with him or cut the number.`,
+        detail: `Cites ${unsourced.join(", ")}, which does not appear in the post being replied ` +
+          `to. ` +
+          (inHisNotes === null
+            ? `His own material could not be read, so this cannot say whether any of these are ` +
+              `his — the rule no longer depends on that read. `
+            : inHisNotes.length > 0
+            ? `${inHisNotes.join(", ")} does appear somewhere in his own material, but nothing ` +
+              `says it was given for THIS claim, and a digit matching across 241 figures is how ` +
+              `six invented numbers reached him on 29 November. `
+            : `None of it appears anywhere in his own material either. `) +
+          `His instruction: no number in a comment that he has not given the system. Discarded ` +
+          `rather than offered.`,
       });
     }
   }

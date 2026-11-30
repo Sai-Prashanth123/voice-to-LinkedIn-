@@ -49,14 +49,42 @@ Deno.test("the comment that got through on 19 November is flagged now", () => {
   assert(/15|20|60/.test(detail), `the flag does not name the figure to check: ${detail}`);
 });
 
-Deno.test("a figure he has actually given is not flagged", () => {
-  // The whole point of the check is that his own numbers stay usable.
+Deno.test("a figure of his own is flagged too now, because nothing says he gave it for THIS", () => {
+  /*
+   * THIS TEST ASSERTED THE OPPOSITE UNTIL 30 NOVEMBER, AND THE OPPOSITE IS WHAT FAILED HIM.
+   *
+   * It read "a figure he has actually given is not flagged", and the allowance it protected is
+   * precisely what let six invented numbers reach him. Josh, 29 November 2026, listing them:
+   * *"48 hours of latency" and "12%" off the final deal value across Series B teams, "cut their
+   * forecast variance by half", "about 15% lower" meeting conversion, "20% churn in the BDR team",
+   * "18 days" off onboarding ramp. Only one, a 60%, was flagged as a made-up figure.*
+   *
+   * His material holds 241 distinct figures, so 12, 15, 18 and 20 are all pre-cleared by a digit
+   * appearing in some unrelated note. A whole-corpus match cannot tell "15 appears in his
+   * material" from "15% lower meeting conversion", and engage.ts said so in its own comment before
+   * any of this happened.
+   *
+   * His rule: *"A comment goes out under my name with nothing checking it, so I don't want any
+   * number in one that I haven't given the system."* Per-claim sourcing is what a draft's ledger
+   * does and a comment has no ledger, so the only honest version is the narrow one — in the post
+   * or not at all.
+   *
+   * The cost is real and is accepted: he cannot be offered a comment carrying his own measured
+   * figure without adding it himself. He chose that trade in plain words.
+   */
   const body = "We looked at 2,206 companies and the ratio held. Worth testing on yours?";
   const flags = review(body, THEIR_POST, [], new Set(["2206"]));
-  assertEquals(
+  assert(
     flagsOf(flags).includes("figure_not_his"),
-    false,
-    `his own figure was flagged; flags were ${JSON.stringify(flagsOf(flags))}`,
+    `a figure absent from the post was offered because it appears somewhere in his notes; ` +
+      `flags were ${JSON.stringify(flagsOf(flags))}`,
+  );
+  // And the detail must say WHICH of the two cases this is, or he cannot tell "I never said this"
+  // from "I said this once, about something else".
+  const detail = flags.find((f) => f.flag === "figure_not_his")!.detail;
+  assert(
+    /does appear somewhere in his own material/.test(detail),
+    `the detail does not distinguish his own figure from an invention: ${detail}`,
   );
 });
 
@@ -102,21 +130,39 @@ Deno.test("a comment with no figures raises no FIGURE flag", () => {
   );
 });
 
-Deno.test("a failed read of his material is reported, not treated as a pass", () => {
+Deno.test("a failed read of his material no longer stops the check running", () => {
   /*
-   * null means the read failed. The alternative — an empty set — would be indistinguishable from
-   * "he has never given a number", and would silently flag every figure in every comment. A check
-   * that did not run must say so.
+   * WHY `figures_not_checked` IS GONE, AND WHY THAT IS NOT A WEAKENING.
+   *
+   * This asserted that a null — a failed read of his material — produced `figures_not_checked` and
+   * NOT `figure_not_his`, on the grounds that a check with nothing to compare against must say so
+   * rather than pass quietly. That was right while the rule needed his material.
+   *
+   * It does not any more. The rule is now "in the post being replied to, or not at all", and the
+   * post is always in hand — so the check runs whether or not his material could be read, and a
+   * flag reading "NOT a pass, nothing looked" would be false. What the failed read costs is the
+   * DETAIL: it can no longer say whether the figure is one of his, and it says that instead of
+   * implying either answer.
+   *
+   * So the old flag disappearing is the check getting stronger, not quieter — which is worth
+   * asserting, because a removed check that looks like a removed check is how this would be read
+   * in six months.
    */
   const flags = review(THE_ONE_THAT_GOT_THROUGH, THEIR_POST, [], null);
   assert(
-    flagsOf(flags).includes("figures_not_checked"),
-    `a failed read passed quietly; flags were ${JSON.stringify(flagsOf(flags))}`,
+    flagsOf(flags).includes("figure_not_his"),
+    `a failed read of his material let an unsourced figure through; ` +
+      `flags were ${JSON.stringify(flagsOf(flags))}`,
   );
   assertEquals(
-    flagsOf(flags).includes("figure_not_his"),
+    flagsOf(flags).includes("figures_not_checked"),
     false,
-    "it claimed a specific figure was unsourced when it had nothing to compare against",
+    "the check ran, so it must not report that nothing looked",
+  );
+  const detail = flags.find((f) => f.flag === "figure_not_his")!.detail;
+  assert(
+    /could not be read/.test(detail),
+    `the detail claims to know whether these are his when the read failed: ${detail}`,
   );
 });
 
