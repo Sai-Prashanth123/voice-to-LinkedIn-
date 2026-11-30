@@ -872,17 +872,26 @@ export const RULES = [
     },
   },
 
-  {
-    id: "2C-19",
-    standing: "judgement",
-    name: "Opens with \"I\"",
-    why: "Signals self-focus before the reader has a reason to care.",
-    fix: "Start with the scene, the other person, or the thing that happened.",
-    detect: (body) => {
-      const first = lines(body).map((l) => l.trim()).find(Boolean) ?? "";
-      return /^I\b/.test(first) ? [{ matched: first.slice(0, 60), line: 1 }] : [];
-    },
-  },
+  /*
+   * `2C-19`, "Opens with I", WAS HERE AND IS GONE. Removed 30 November 2026, at his request.
+   *
+   * Josh, 29 November: *"Take out the 'Opens with I' detector. I've taken opening with 'I' out of
+   * banned phrases, so the two now disagree."* He had already done his half, on 24 November, and
+   * the live `banned_phrases` section records it as an explicit carve-out — *"Opening with 'I'.
+   * Josh, 24 November 2026: 'I' shouldn't be banned."*
+   *
+   * So this was a detector enforcing a rule the library no longer holds, which is worse than a
+   * detector that is merely wrong: the library is where he can see and change a rule, and clause
+   * 8.7 exists precisely so that a rule cannot live somewhere he cannot reach. Leaving it would
+   * have meant his own edit silently failing to take effect.
+   *
+   * The measurement that settled it, and the reason not to re-add it on instinct: 346 of the 2,082
+   * reference posts open with "I" — 17% — including 73 of Matt Barker's, the writer his own rules
+   * came from. A detector firing on a sixth of the posts he chose as models is detecting writing,
+   * not a machine.
+   *
+   * If it ever comes back it belongs in the library as his words, not here as ours.
+   */
 
   {
     id: "2C-5",

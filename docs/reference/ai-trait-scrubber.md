@@ -132,7 +132,13 @@ Rewrite: delete the rejected frame entirely and state Y as a direct observation 
 
 **18. No questions as opening hooks.** 17% of AI posts open with a question. Open with a specific claim or scene.
 
-**19. Never open with "I" as the first word.** "I" signals self-focus before the reader has any reason to care.
+**19. ~~Never open with "I" as the first word.~~ WITHDRAWN 30 November 2026, by Josh.** He took the
+ban out of the library's banned-phrases section himself on 24 November — *"'I' shouldn't be
+banned"* — and asked on the 29th for the detector to follow, because the two disagreed and the
+library is what he can see and change. Measured before removing it: 346 of the 2,082 reference
+posts open with "I", 17%, including 73 of Matt Barker's. Detector `2C-19` is gone from
+`aitells.mjs`. Do not re-add it here or there; if it ever returns it belongs in the library, in his
+words.
 
 **20. No false agency.** Inanimate subjects with human verbs — "complaints become fixes," "the decision emerges," "the data tells us," "the strategy evolved." Name the human actor. Why: abstract nouns performing actions is AI's signature way of removing the person from the sentence.
 
