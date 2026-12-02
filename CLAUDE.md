@@ -76,6 +76,7 @@ Postgres.
 | "actually, make it about X" — more on a post already started | `continue_post`, then `write_post` with `redo`. **Not `start_post`**: that makes a second idea, and nothing in the bank is ever deleted (6.3). One idea became seven that way on 10 November |
 | answers your questions | `answer_interview`, **his exact words**, untidied |
 | "write the next one" | **one_step:** ask what he wants written, then `start_post`. **interviewed:** `next_work`, then the **draft-post** skill |
+| "nothing much happened this week" / "ask me some questions" | the **/sweep** command — his own set 2, five questions, five ideas, no interview |
 | "stop asking me questions" | `set_writing_mode` — only ever when he asks for it |
 | — | the **gate-check** skill, in a fresh breath, never while writing |
 | "put it out Tuesday" | `mark_ready` — the only thing that authorises publishing |
@@ -93,6 +94,37 @@ Postgres.
 | "what have you got for me to comment on" | `list_comment_options`, then `record_comment_used` either way |
 | "make an image for this" | `get_visual_brief`, then the skill that fits — see **Pictures** |
 | anything he was sent — an email, a screenshot | the **josh-artefact** skill, which anonymises first |
+
+## His question bank, and the four sets
+
+The questions are **his**, in the `prompt_set` library section, parsed into `question_stats` by
+`syncQuestions` and tagged by the number in their heading. Four sets doing four different jobs: **1
+`mine`** (mining a moment), **2 `sweep`** (the weekly five), **3 `sitting`** (the longer session),
+**4 `thirty`** (the thirty specific doors). Never paraphrase one — a reworded question is the system
+deciding what to ask about his week.
+
+An interview draws on set 1 always, and on sets 3 and 4 only when the idea's `source` is
+`prompted_session`. Set 2 is never in that bank, deliberately: **the sweep asks its own five**, and
+it does it without an interview because `material.moment_id` is a primary key — one interview can
+only ever be about one idea, so five answers would have to fight over one row.
+
+Two instances of the signature defect lived here until 2 December, and they are worth knowing
+because the shape repeats:
+
+- **`sweep` was read by nothing.** `worker-sweep` asked those five until Telegram went on 9 October;
+  migration 0043 wrote down the replacement — *"a session asks them"* — and no session did for seven
+  weeks. Five of his questions, parsed, tagged, counted and unaskable. The `/sweep` command is that
+  session.
+- **`prompted_session` was written by nothing.** It is in the `moment_source` enum, it is a
+  `list_moments` filter, and it is the gate on sets 3 and 4 — so that condition was false every time
+  it was ever evaluated, and **52 of his questions** could not be chosen. `capture_thought` can now
+  set it, and the sweep does.
+
+`asked` and `produced_material` are the only signal the bank has, and `rephraseDeadQuestions` rewords
+a question on asked-with-nothing-produced. So record what was **actually** asked and nothing more:
+an optimistic count rewords his own questions on the strength of questions he never heard. Set 2's
+five stand at 14 asks and 0 material, all of it through Telegram where an answer was one line with
+no follow-up — a reason to expect more from a conversation, not evidence that there is more.
 
 ## The skills
 
