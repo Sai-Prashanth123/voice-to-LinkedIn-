@@ -207,17 +207,31 @@ It pages now: `offset`, and up to 200 at a time. PostgREST truncates any respons
 whatever you ask for, which is the real ceiling.
 
 `worker-corpus` collects all nine on Monday and Thursday mornings, added 18 November because nothing
-ever had: seven of the nine had carried **no reaction count since 20 October**. Which key is in the
-vault decides what a run can do, and it says so rather than implying it worked — Apify keeps line
-breaks and refreshes everything, while the console strips them, so it may only add posts not already
-held. Six columns here are counted from line breaks and `merge-duplicates` lets a null overwrite, so
-a flat row is refused over a shaped one. `run_worker` with `corpus` runs it now.
+ever had: seven of the nine had carried **no reaction count since 20 October**. "All nine" became
+true on 2 December — it had been three a run, rotating, which covered the nine in a week and a half
+and left `ryanscarlin` nine days without a retry after his batch failed. The batch was a concession
+to the 150s kill, and `collectThenSubmit` had already removed that deadline: the console path now
+submits everybody and collects on a later run. `CORPUS_BATCH` survives for Apify, which still
+fetches inside the isolate.
+
+Which key is in the vault decides what a run can do, and it says so rather than implying it worked.
+Apify keeps line breaks, refreshes everything and **pages back years**; the console reads the public
+profile page, which shows about eight recent posts — so it fills counts going forward and cannot
+reach a backlog however often it runs. The older claim that the console strips line breaks is not
+reliable: re-measured 23 November, 111 of 114 rows kept them and all 114 carried a count. Six
+columns here are counted from line breaks and `merge-duplicates` lets a null overwrite, so a flat
+row is refused over a shaped one. `run_worker` with `corpus` runs it now.
 
 `what_did_well` ranks a writer's recent posts against **their own** median, because follower counts
 across these accounts differ by two orders of magnitude. Read it to him; it is never a rule and no
 gate check sees a reaction count. Two things to know before reading it out: engagement puts personal
 news first — the strongest post in the corpus is a birth announcement at 17× its author's median —
-and for six of the nine writers it will correctly tell you there are no counts stored at all.
+and that a writer needs **15 counted posts** before it will rank them, because a median of six posts
+is not one. Measured 2 December: 590 of 2,239 stored posts carry a count. Matt Barker and Tim
+Scheuer are complete from the October Apify run; six writers sit between 8 and 16 as the console
+brings in recent posts; `ryanscarlin` has none. So it will tell you most of them cannot be ranked,
+and that is a gap in what was collected rather than a finding about their writing — the tool says
+which, and the difference matters because only one of them is fixable.
 
 **Take the shape. Never the words.** Not quoted, not near-quoted, not paraphrased into a draft. If a
 run of words from one of them could be recognised in something of his, it has been used wrongly.

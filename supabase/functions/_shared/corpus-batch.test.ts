@@ -58,12 +58,21 @@ function stubDb(rows: Array<{ detail: unknown }>, error: { message: string } | n
  */
 const attempt = (writers: string[]) => ({ detail: { writers } });
 
-Deno.test("a run takes three writers, not nine, because nine cannot finish", async () => {
+Deno.test("the rotation still batches, which from 2 December is Apify's business only", async () => {
+  /*
+   * This said "because nine cannot finish". That was true of a run that WAITED for its job, and
+   * the console path no longer does — it submits all nine and collects on a later run, so nine
+   * costs no more than three. `corpusDueForRefresh` is now reached only by the Apify branch, which
+   * really does fetch inside the 150s isolate.
+   *
+   * Kept, not deleted: Apify is the configured-one-day fallback, and an untested rotation is how
+   * 20 October happened.
+   */
   const { handles } = await corpusDueForRefresh(stubDb([]));
   assertEquals(handles.length, CORPUS_BATCH);
   assert(
     CORPUS_BATCH < CORPUS_HANDLES.length,
-    "the batch is the whole corpus again, which measured 273s against a 150s kill",
+    "the batch is the whole corpus again, and Apify fetches synchronously against a 150s kill",
   );
 });
 
@@ -110,17 +119,29 @@ Deno.test("three runs cover all nine, and no writer is fetched twice before the 
   );
 });
 
-Deno.test("a writer whose fetch keeps failing cannot starve the other eight", async () => {
+Deno.test("a writer whose fetch keeps failing cannot take more than its share of turns", async () => {
   /*
-   * THE FAULT THIS WHOLE MODULE EXISTS TO AVOID.
+   * THE FAULT THIS ROTATION EXISTS TO AVOID — and read the second half, because this test's old
+   * title claimed more than it proves.
    *
    * Three of eight live jobs on 23 November returned nothing — "Bright Data did not serve the
    * request". If the rotation keyed on what was stored, the three that failed would be the three
    * with the oldest data, so they would be chosen again, fail again, and the corpus would refresh
-   * three writers forever while reporting a healthy run each time.
+   * three writers forever while reporting a healthy run each time. So it keys on the ATTEMPT, and
+   * the most recent run's three go last whether they stored anything or not. That is what is
+   * asserted below and it is correct.
    *
-   * Here the most recent run attempted the first three and, as far as this function can see,
-   * stored nothing at all. They must still go last.
+   * WHAT IT DOES NOT PROVE, measured in production on 2 December: this test was green while
+   * `ryanscarlin` sat on 0 reaction counts across 150 posts with nothing stored since 20 October.
+   * His batch was submitted on 23 November, failed, went to the back as designed — and at three
+   * writers a run, twice a week, the back of the queue is nine days away. He was never starved of
+   * turns. He was starved of data, which is the thing anybody actually cared about, and no test
+   * here was looking at it.
+   *
+   * It was titled "cannot starve the other eight". He was the one starved. Fairness between
+   * writers and freshness for a writer are different properties, and only one of them was tested.
+   * The console path now takes everybody every run, which removes the question rather than
+   * answering it; this test covers Apify, where it is still live.
    */
   const firstThree = CORPUS_HANDLES.slice(0, CORPUS_BATCH);
   const { handles } = await corpusDueForRefresh(stubDb([attempt(firstThree)]));

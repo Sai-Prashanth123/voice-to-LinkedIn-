@@ -23,7 +23,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { first, handleOf, normaliseRows, toIso } from "../scripts/lib/harvest.mjs";
+import { fetchFromApify, first, handleOf, normaliseRows, toIso } from "../scripts/lib/harvest.mjs";
 
 /** Shaped like Josh's creator list or the hardcoded eight: handle -> display name. */
 const ALLOWED = { mattjbarker1: "Matt Barker", demandjen1: "Jen Allen-Knuth" };
@@ -182,10 +182,17 @@ test("nested engagement counts win over the flat names", () => {
   assert.equal(c[0].comment_count, 14);
 });
 
-test("a row with no text is dropped and reported, not stored empty", () => {
+test("a row with no text is dropped and reported as dropped, not as a missing field", () => {
+  /*
+   * It reported `"text"`, which reads as "the scraper stopped sending a field" — and that is how
+   * the 2 December poll's `unmapped: ["text"]` was read for a few minutes before anyone checked.
+   * It was one reshare with no words in it. The two entries this set can hold now say which they
+   * are: a row THROWN AWAY, or a field missing from a row that was kept.
+   */
   const { rows, unmapped } = normaliseRows([consoleRow({ text: "   " })], ALLOWED);
   assert.equal(rows.length, 0);
-  assert.ok(unmapped.includes("text"));
+  assert.ok(unmapped.includes("no_text_so_dropped"), unmapped.join(","));
+  assert.ok(!unmapped.includes("text"), "still reports a dropped row as a missing field");
 });
 
 test("foreign rows are counted, so an empty harvest is distinguishable", () => {
@@ -249,4 +256,103 @@ test("the console fetch judges by rows, not by items_scraped", () => {
   const code = SOURCE.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
   assert.doesNotMatch(code, /items_scraped/, "the fetch reads items_scraped");
   assert.doesNotMatch(code, /\bcoverage\b/, "the fetch reads coverage");
+});
+
+/* ── The Apify dataset read, which was capped and silent about it ──────────── */
+
+/**
+ * A `fetch` that answers the three Apify calls `fetchFromApify` makes, with a dataset of `total`
+ * rows served in pages.
+ *
+ * Returns the stub and the list of dataset URLs it was asked for, because "did it page" is a
+ * question about the REQUESTS, not only about the rows that came back. A single unpaged request
+ * for 2,000 rows against a 1,500-row dataset returns everything and looks perfect.
+ */
+function apifyStub({ total, pageSize }) {
+  const asked = [];
+  const body = (v) => new Response(JSON.stringify(v), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+
+  const fetchStub = async (url) => {
+    const u = String(url);
+    if (u.includes("/runs?")) {
+      return body({ data: { id: "run-1", status: "SUCCEEDED", defaultDatasetId: "ds-1" } });
+    }
+    if (u.includes("actor-runs/")) {
+      return body({ data: { status: "SUCCEEDED", defaultDatasetId: "ds-1" } });
+    }
+    if (u.includes("/items?")) {
+      asked.push(u);
+      const limit = Number(new URL(u).searchParams.get("limit"));
+      const offset = Number(new URL(u).searchParams.get("offset"));
+      assert.equal(limit, pageSize, `asked for ${limit} rows, not the page size ${pageSize}`);
+      const slice = [];
+      for (let i = offset; i < Math.min(offset + limit, total); i++) {
+        slice.push({ author_handle: "mattjbarker1", text: `post ${i}`, posted_at: "2026-11-03T07:25:08Z" });
+      }
+      return body(slice);
+    }
+    throw new Error(`unexpected apify call: ${u}`);
+  };
+
+  return { fetchStub, asked };
+}
+
+test("a dataset larger than one page is read whole, not truncated at the first page", async (t) => {
+  /*
+   * THE DEFECT THIS PINS, and it cost money to find rather than to fix.
+   *
+   * The read was one request: `datasets/{id}/items?token=…&clean=true&limit=2000`. No offset, no
+   * loop. Nine reference writers at 250 posts each is 2,250 rows, so a full-corpus run would have
+   * returned 2,000 and dropped a writer's worth — with no error, no flag and no short count, since
+   * Apify serves a truncated page exactly as it serves a complete one.
+   *
+   * A test could not have caught it by reading the rows alone: it has to assert that a SECOND
+   * request happened. That is what `asked` is for.
+   */
+  const { fetchStub, asked } = apifyStub({ total: 7, pageSize: 3 });
+  const real = globalThis.fetch;
+  globalThis.fetch = fetchStub;
+  t.after(() => { globalThis.fetch = real; });
+
+  const { rows } = await fetchFromApify({
+    profileUrls: ["https://www.linkedin.com/in/mattjbarker1/"],
+    token: "t",
+    page: 3,
+  });
+
+  assert.equal(rows.length, 7, "the dataset was truncated");
+  assert.equal(asked.length, 3, `expected 3 pages (3+3+1), got ${asked.length}`);
+  assert.match(asked[0], /offset=0/);
+  assert.match(asked[1], /offset=3/);
+  assert.match(asked[2], /offset=6/);
+});
+
+test("a dataset that divides exactly by the page size needs the empty page to stop", async (t) => {
+  /*
+   * The off-by-one a `batch.length < page` loop gets right and a `while (batch.length)` loop gets
+   * wrong in the other direction. Six rows in pages of three: the third request returns nothing and
+   * is what proves there is no more, so three requests is correct, not two.
+   */
+  const { fetchStub, asked } = apifyStub({ total: 6, pageSize: 3 });
+  const real = globalThis.fetch;
+  globalThis.fetch = fetchStub;
+  t.after(() => { globalThis.fetch = real; });
+
+  const { rows } = await fetchFromApify({
+    profileUrls: ["https://www.linkedin.com/in/mattjbarker1/"],
+    token: "t",
+    page: 3,
+  });
+
+  assert.equal(rows.length, 6);
+  assert.equal(asked.length, 3, `expected a final empty page, got ${asked.length} request(s)`);
+});
+
+test("the dataset read carries no bare limit, which is how the cap hid", () => {
+  const code = SOURCE.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
+  assert.doesNotMatch(code, /limit=2000/, "the hard 2,000-row cap is back");
+  assert.match(code, /datasets\/\$\{datasetId\}\/items\?[^`]*offset=\$\{offset\}/, "the dataset read does not page");
 });

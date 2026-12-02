@@ -1,5 +1,10 @@
 /**
- * The five workflows, as MCP prompts.
+ * The workflows, as MCP prompts.
+ *
+ * Do not state how many there are. This said "the five" while there were seven — `draft-post`,
+ * `gate-check`, `extract-interview`, `triage-source`, `propose-learning`, `track-my-sessions` and
+ * `scrub-draft` — and a count in a header is a number nothing checks. Count them from the
+ * registrations below, the same way the gate counts `GATE_CHECKS` and `review` counts its screens.
  *
  * WHY THIS IS WORTH HAVING
  *

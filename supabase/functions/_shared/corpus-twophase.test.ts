@@ -169,11 +169,45 @@ Deno.test("the worker no longer waits for the scraper as its main path", async (
   );
 });
 
-Deno.test("the batch is still three, because one writer is not meaningfully cheaper", async () => {
+Deno.test("the console submits every writer, and the batch is Apify's alone", async () => {
   /*
-   * Kept rather than dropped to one. Three measured 120.2s and one measured 111.7s, so the batch
-   * costs almost nothing extra now that nothing waits for it — and a run that collects three
-   * writers' posts walks the corpus three times faster.
+   * The previous version of this test asserted `CORPUS_BATCH === 3` and reasoned that three
+   * measured 120.2s against one at 111.7s, so "the batch costs almost nothing extra now that
+   * nothing waits for it". That reasoning was right and stopped one step early: if three cost
+   * almost nothing extra, so do nine. The batch was a concession to a deadline that
+   * `collectThenSubmit` had already removed.
+   *
+   * What it cost: `ryanscarlin` had 0 reaction counts on 150 posts and nothing stored since 20
+   * October, because his batch failed on 23 November and the rotation reads `corpus_job_submitted`
+   * — the attempt, not the outcome — so he went to the back and was not seen again for nine days.
+   *
+   * Asserted from the source rather than from a run, because the alternative is submitting a real
+   * console job in a unit test. The source is where the decision lives.
    */
+  const source = await Deno.readTextFile(new URL("./corpus.ts", import.meta.url));
+
+  const from = source.indexOf("── 2. Submit EVERYBODY");
+  const to = source.indexOf("── 3.", from);
+  assert(from > -1 && to > from, "the submit step is no longer where this test looks");
+  const submitStep = source.slice(from, to);
+
+  assert(
+    /handles:\s*\[\.\.\.CORPUS_HANDLES\]/.test(submitStep),
+    "the console submit step does not take every writer",
+  );
+  assert(
+    !/corpusDueForRefresh/.test(submitStep),
+    "the console submit step still rotates, so a failed job can still starve a writer",
+  );
+
+  // And Apify keeps it, because that path really does fetch inside the 150s isolate.
   assertEquals(CORPUS_BATCH, 3);
+  const apifyBranch = source.slice(
+    source.indexOf('if (backend.name === "apify")'),
+    source.indexOf("── 1. Collect what is already waiting"),
+  );
+  assert(
+    /corpusDueForRefresh/.test(apifyBranch),
+    "the Apify branch no longer batches, and it still fetches synchronously",
+  );
 });

@@ -117,7 +117,9 @@ export const CORPUS_HANDLES = Object.keys(CORPUS_WRITERS);
  *   one profile in one job     111.7s, 128.5s        — the cost is overhead, not per-profile
  *
  * So the ceiling is not about how many profiles are asked for; a single profile already spends most
- * of the budget. That is what `CORPUS_BATCH` answers.
+ * of the budget. Which is why no batch size could ever have fixed this, and why the answer is the
+ * two-phase submit-and-collect rather than a smaller number. Once nothing waits, nine profiles at
+ * 273s cost exactly as little as one at 111s: the job runs server-side either way.
  */
 const HARVEST_BUDGET_MS = 140_000;
 
@@ -132,18 +134,27 @@ const HARVEST_BUDGET_MS = 140_000;
 const OPPORTUNISTIC_BUDGET_MS = 90_000;
 
 /**
- * How many writers one run fetches, and why it is three.
+ * How many writers one run fetches — and it applies to the APIFY PATH ONLY.
  *
- * The same shape as `POLL_BATCH` in engage.ts and for the same reason, with one difference worth
- * knowing: there, batching made progress durable. Here it is the only thing that makes the run
- * possible at all — nine profiles measured 273s against a platform that kills every execution at
- * 150s, so the scheduled refresh could not have completed however reliable the backend became.
+ * This was 3 for everybody, and the reason given was that nine profiles measured 273s against a
+ * platform that kills every execution at 150s. That was true, and it stopped being the binding
+ * constraint the moment `collectThenSubmit` landed: the run no longer waits for the job. It
+ * submits, writes the id down, and collects on a later run. A batch is a concession to a deadline,
+ * and this deadline is gone.
  *
- * Three measured 120s. Two runs a week covers all nine in a week and a half, and `run_worker` with
- * `corpus` walks through them faster when somebody is waiting.
+ * So the console path now takes EVERY writer in one job, exactly as `engage.ts` now takes every
+ * creator. The same realisation applied there on 30 November and the poll has since read all seven
+ * creators inside half an hour, four scheduled runs in a row, where it had been managing three.
  *
- * NOT raised to four without measuring it. 120s of a 140s budget is already thin, and the overhead
- * reading above means a fourth profile is not a third of the cost of three.
+ * What the old batch cost, measured 2 December: of nine writers, six had gained reaction counts
+ * since 18 November and `ryanscarlin` had none at all — 0 of 150 posts, nothing stored since 20
+ * October. His batch was submitted on 23 November and failed, and because the rotation below reads
+ * `corpus_job_submitted` it recorded the ATTEMPT and moved on. Nine days, no retry. Taking
+ * everybody every run removes the rotation's ability to starve anyone, which is a better fix than
+ * teaching it the difference.
+ *
+ * Apify keeps the batch because it fetches synchronously inside the isolate, where 150s is still
+ * real. It is also still not configured, so that path remains the one nothing has exercised.
  */
 export const CORPUS_BATCH = 3;
 
@@ -212,9 +223,10 @@ function rowFor(p: Record<string, unknown>): Row | null {
     has_line_breaks: hasBreaks,
     reaction_count: p.reaction_count ?? null,
     comment_count: p.comment_count ?? null,
-    // Written on every touch, which the CLI loader does NOT do: it omits scraped_at from the
-    // payload, so `merge-duplicates` leaves the original and the staleness alarm in worker-ops has
-    // been measuring time-since-first-insert rather than time-since-last-refresh.
+    // Written on every touch. The CLI loader omitted it until 2 December, so `merge-duplicates`
+    // left the original and the staleness alarm in worker-ops measured time-since-first-insert on
+    // every row that script had refreshed. Both writers of this table now agree; if a third ever
+    // appears, this is the field it will forget.
     scraped_at: new Date().toISOString(),
   };
 }
@@ -673,8 +685,15 @@ export async function collectThenSubmit(db: SupabaseClient, maxPosts = 50) {
     }
   }
 
-  // ── 2. Submit the next batch, and record it before anything can kill us ──
-  const due = await corpusDueForRefresh(db);
+  /*
+   * ── 2. Submit EVERYBODY, and record it before anything can kill us ──────
+   *
+   * Not a batch, and not a rotation. Nothing waits for this job, so there is no deadline for a
+   * batch to fit inside, and a rotation that cannot starve anybody is one fewer thing to be wrong:
+   * `ryanscarlin` sat nine days with no retry because his batch failed on 23 November and the
+   * rotation reads submissions rather than outcomes.
+   */
+  const due = { handles: [...CORPUS_HANDLES], basis: "everybody, every run — nothing waits for the job" };
   const { jobId } = await submitConsoleHarvest({
     profileUrls: due.handles.map(PROFILE_URL),
     ...creds,
@@ -759,12 +778,14 @@ export async function refreshDetached(db: SupabaseClient): Promise<Response> {
    * doing: a start with no finish beside it is how a torn-down run becomes visible at all.
    */
   await logEvent(db, "corpus_started", "info", {
-    means: `This run fetches ${CORPUS_BATCH} of the ${CORPUS_HANDLES.length} writers, and which ` +
-      `three is recorded on the corpus_job_submitted event beside this one — not here, because ` +
-      `choosing it twice named writers nobody fetched. All nine in one job measured 273s on 23 ` +
+    means: `On the console this run submits all ${CORPUS_HANDLES.length} writers; on Apify it ` +
+      `takes ${CORPUS_BATCH}, which still fetches inside this isolate. Who was actually asked for ` +
+      `is recorded on the corpus_job_submitted event beside this one — not here, because choosing ` +
+      `it twice once named writers nobody fetched. All nine in one job measured 273s on 23 ` +
       `November against a platform that kills every run at 150s, and the console takes 111-137s to ` +
       `answer however few profiles are asked for, which is why the harvest is submitted and ` +
-      `collected by a later run rather than waited for.`,
+      `collected by a later run rather than waited for — and why, once nothing waits, nine cost no ` +
+      `more than three.`,
   }).catch(() => {});
 
   /*

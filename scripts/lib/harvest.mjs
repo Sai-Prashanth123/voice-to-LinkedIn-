@@ -35,6 +35,15 @@ export const POLL_EVERY_MS = 10_000;
 export const CONSOLE_DEADLINE_MS = 10 * 60_000;
 export const APIFY_DEADLINE_MS = 15 * 60_000;
 
+/**
+ * Rows per page when reading an Apify dataset.
+ *
+ * `fetchFromApify` takes it as an option so a test can drive the pager with 2 instead of faking
+ * 1,001 rows. The value only has to be a number the dataset endpoint accepts; what matters is that
+ * the read PAGES, which it did not until 2 December.
+ */
+export const APIFY_PAGE = 1000;
+
 /** Terminal console job states, upper or lower case. */
 const TERMINAL = ["succeeded", "completed", "success", "failed", "error", "cancelled", "canceled"];
 const WON = ["succeeded", "completed", "success"];
@@ -242,7 +251,9 @@ export async function apifyApi(path, init = {}) {
  * The three flags are set explicitly rather than left to default. A repost is not their writing, and
  * reactions and comments are somebody else's words that cost money to fetch.
  */
-export async function fetchFromApify({ profileUrls, token, maxPosts = 50, since = null, log = noop }) {
+export async function fetchFromApify(
+  { profileUrls, token, maxPosts = 50, since = null, page = APIFY_PAGE, log = noop },
+) {
   if (!token) throw new Error("APIFY_TOKEN not set — see mcp-server/.env.example");
 
   const started = await apifyApi(`acts/${APIFY_ACTOR}/runs?token=${token}`, {
@@ -276,8 +287,28 @@ export async function fetchFromApify({ profileUrls, token, maxPosts = 50, since 
   }
   if (status !== "SUCCEEDED") throw new Error(`apify run finished as ${status}`);
 
-  const items = await apifyApi(`datasets/${datasetId}/items?token=${token}&clean=true&limit=2000`);
-  return { rows: Array.isArray(items) ? items : [], source: "apify", job: runId };
+  /*
+   * PAGED, because the single request this replaced carried `limit=2000` and nothing else.
+   *
+   * Nine writers at 250 posts is 2,250 rows. The 2,000 came back, the last 250 did not, and Apify
+   * reports a truncated page exactly as it reports a complete one — no error, no flag, no short
+   * count to notice. A writer would simply have been missing, and the run would have said it
+   * succeeded. The repository's own fault, in the one place that costs money to re-run.
+   *
+   * The shape is `collectConsoleHarvest`'s, deliberately: ask for a page, keep going while a full
+   * one comes back, stop on the first short one. Two pagers that disagree are two bugs.
+   */
+  const rows = [];
+  for (let offset = 0; ; offset += page) {
+    const got = await apifyApi(
+      `datasets/${datasetId}/items?token=${token}&clean=true&limit=${page}&offset=${offset}`,
+    );
+    const batch = Array.isArray(got) ? got : (got.items ?? []);
+    rows.push(...batch);
+    log(`apify dataset ${datasetId}: ${rows.length} row(s)`);
+    if (batch.length < page) break;
+  }
+  return { rows, source: "apify", job: runId };
 }
 
 /* ── Normalising ──────────────────────────────────────────────────────────── */
@@ -349,9 +380,14 @@ export const handleOf = (row, allowed) => {
  * Every row either backend returned, as one shape, with anyone not on `allowed` dropped.
  *
  * Returns `{ rows, foreign, unmapped }`: `foreign` counts rows written by someone else (expected and
- * healthy — see handleOf), `unmapped` names the fields that were missing. Reporting both is the
- * point: a run that silently dropped everything and a run where nobody posted look identical
- * otherwise.
+ * healthy — see handleOf), `unmapped` names what could not be read. Reporting both is the point: a
+ * run that silently dropped everything and a run where nobody posted look identical otherwise.
+ *
+ * The two entries `unmapped` can hold mean different things and are named so they cannot be
+ * confused. `no_text_so_dropped` is a row thrown away — an image-only post or a bare reshare, which
+ * is normal and not a fault. `posted_at` is a field missing from a row that was KEPT, which matters
+ * because an undated post cannot be checked against the comment window. The 2 December poll logged
+ * `unmapped: ["text"]` and it read like a mapping failure in the scraper; it was one reshare.
  */
 export function normaliseRows(rawRows, allowed) {
   const unmapped = new Set();
@@ -367,7 +403,7 @@ export function normaliseRows(rawRows, allowed) {
 
     const text = String(first(row, "text", "content", "postText", "description") ?? "").trim();
     if (!text) {
-      unmapped.add("text");
+      unmapped.add("no_text_so_dropped");
       continue;
     }
 

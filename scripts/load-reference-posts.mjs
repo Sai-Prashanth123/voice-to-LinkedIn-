@@ -149,6 +149,20 @@ for (const p of items) {
     has_line_breaks: hasBreaks,
     reaction_count: p.reaction_count ?? null,
     comment_count: p.comment_count ?? null,
+    /*
+     * WRITTEN ON EVERY TOUCH, which this loader did not do until 2 December.
+     *
+     * `scraped_at` has a column default, so an INSERT filled it and a `merge-duplicates` re-load
+     * left whatever was there the first time. Every row this script has ever refreshed kept the
+     * timestamp of its original insert, so the staleness alarm in worker-ops was measuring
+     * time-since-first-seen and calling it time-since-last-checked. `corpus.ts` has always written
+     * it; the two writers of this table disagreed, and the one that ran on a laptop was the one
+     * that lied.
+     *
+     * Found while planning an Apify backfill: without this, filling 1,649 counts would have left
+     * all seven writers still reading as six weeks stale.
+     */
+    scraped_at: new Date().toISOString(),
   });
 }
 

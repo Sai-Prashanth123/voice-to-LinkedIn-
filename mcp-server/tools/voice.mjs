@@ -754,10 +754,15 @@ export const referencePostTools = [
       /*
        * THE HONEST ANSWER FIRST, BECAUSE FOR MOST OF THEM IT IS THE ONLY ONE.
        *
-       * This tool exists because the counts are missing. Measured 18 November: of 2,148 stored
-       * posts, reaction counts exist on mattjbarker1 (250), tim-scheuer-91b005237 (248) and ONE row
-       * of curtishowland. Six writers have none at all, and nothing newer than 19 October was
-       * stored for seven of them.
+       * This tool exists because the counts are missing. Re-measured 2 December: of 2,239 stored
+       * posts, 590 carry a count and 1,649 do not. mattjbarker1 (262/262) and
+       * tim-scheuer-91b005237 (260/260) are complete from the October Apify run. Six writers that
+       * had 0 or 1 on 18 November now sit between 8 and 16 — the console IS bringing counts in, at
+       * about eight recent posts a run. ryanscarlin has 0 of 150: his batch failed on 23 November
+       * and the rotation recorded the attempt rather than the outcome, so he was not retried.
+       *
+       * So the shape of the gap changed: it is no longer "the console cannot do this", it is "the
+       * console cannot reach backwards". Say which, because they have different fixes.
        *
        * So an empty result here is not "nothing did well". Saying which it is, and what would fix
        * it, is the whole difference between this tool and a value nothing reads.
@@ -770,13 +775,16 @@ export const referencePostTools = [
           posts: [],
           why_empty:
             `No stored post for ${who} carries a reaction count, so there is nothing to rank. ` +
-            `This is a gap in what was collected, NOT a finding that nothing performed. Counts can ` +
-            `only be refreshed by an Apify-backed run: the console strips line breaks, and a flat ` +
-            `row is refused over a post stored with its shape so it cannot bring a fresher count ` +
-            `with it.`,
+            `This is a gap in what was collected, NOT a finding that nothing performed. The ` +
+            `console reads the public profile page, which shows about eight recent posts, so it ` +
+            `fills counts going FORWARD and cannot reach a backlog however often it runs. Only an ` +
+            `Apify run can, because that actor pages back years.`,
           what_would_fix_it:
-            `APIFY_TOKEN in the vault. corpus-refresh then collects all nine on Monday and ` +
-            `Thursday mornings and fills these in; run_worker with "corpus" does it now.`,
+            `For new posts: nothing — corpus-refresh collects on Monday and Thursday mornings and ` +
+            `the counts arrive with them. run_worker with "corpus" does it now. For posts already ` +
+            `stored without a count, an Apify-backed backfill from a laptop: APIFY_TOKEN is not in ` +
+            `the vault, and the cloud path has never run. Note also that ranking needs 15 counted ` +
+            `posts for a median, so a writer sitting at eight or ten will still not appear.`,
         };
       }
 
