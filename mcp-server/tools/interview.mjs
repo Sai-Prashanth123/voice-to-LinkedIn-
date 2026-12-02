@@ -89,10 +89,88 @@ export const interviewTools = [
           "Only if they said what to call it, in their words. Leave it out otherwise — never invent " +
           "one, and never ask for one.",
         ),
+        interview: z.boolean().optional().describe(
+          "Leave this out almost always: the writing mode decides, and in `interviewed` mode the " +
+          "reply carrying a question is the whole point. Pass false ONLY when this capture is one " +
+          "answer among several that must each become their own idea — the weekly sweep, where " +
+          "five answers are five ideas and starting five interviews at once would leave all five " +
+          "shallow. With false, nothing is asked and the idea waits at `captured`.",
+        ),
+        source: z.enum(["raw_capture", "prompted_session"]).optional().describe(
+          "Which door it came through. Leave it out for anything he brought you. " +
+          "`prompted_session` means the system asked and he answered — a sweep, a sitting — and it " +
+          "is not cosmetic: an idea marked that way may later be interviewed with sets 3 and 4, " +
+          "the longer sitting and the thirty prompts, which clause 6 reserves for exactly that case.",
+        ),
       },
     },
     async handler(args, { url, key }) {
-      return await post(url, key, { kind: "capture", text: args.text, name: args.name ?? "" });
+      return await post(url, key, {
+        kind: "capture",
+        text: args.text,
+        name: args.name ?? "",
+        ...(args.interview === false ? { interview: false } : {}),
+        ...(args.source ? { source: args.source } : {}),
+      });
+    },
+  },
+
+  {
+    name: "start_sweep",
+    config: {
+      title: "Open the weekly sweep — his five questions about the week",
+      description:
+        "Josh's own set 2: five questions written to get usable ideas out of an ordinary week " +
+        "where nothing dramatic happened. Returns them IN ORDER, in his words. He asked for this " +
+        "on 29 November — \"it asks me a series of questions about the last week or so and turns " +
+        "my answers into ideas\" — and nothing had asked them since 9 October. " +
+        "HOW TO RUN IT: one question per message, as written, never paraphrased. Capture each " +
+        "answer with capture_thought using `interview: false` and `source: \"prompted_session\"`, " +
+        "so five answers become five ideas instead of five half-finished interviews. Do not ask " +
+        "follow-ups during the sweep — that is what the interview afterwards is for. " +
+        "If he has no answer to one, move on; a \"nothing\" is not worth capturing and skipping is " +
+        "the expected case for at least one of the five. " +
+        "When you are done call finish_sweep, then read back what came out by name and let him " +
+        "pick one to dig into. Ten minutes is the whole budget he asked for.",
+      inputSchema: {},
+    },
+    async handler(_args, { url, key }) {
+      return await post(url, key, { kind: "sweep_start" });
+    },
+  },
+
+  {
+    name: "finish_sweep",
+    config: {
+      title: "Close the sweep and tell the question bank what earned its keep",
+      description:
+        "Call this once at the end of a sweep. It records which of his questions were actually " +
+        "put to him and which of those produced an idea, which is the only signal the question " +
+        "bank has: a question asked repeatedly that produces nothing is eventually reworded. " +
+        "Pass the keys you ASKED, not all five — a sweep he stopped after two must not report " +
+        "five, because an inflated count would reword questions that never had a fair hearing. " +
+        "`produced` must be a subset of `asked`.",
+      inputSchema: {
+        asked: z.array(z.string()).min(1).describe(
+          "The `key` of every question you actually put to him, including ones he had no answer to.",
+        ),
+        produced: z.array(z.string()).optional().describe(
+          "The keys of the questions whose answers became an idea. Leave out or empty if none did " +
+          "— a quiet week is a real outcome and recording it honestly is what makes the counts " +
+          "worth anything.",
+        ),
+        moments: z.array(z.number().int().positive()).optional().describe(
+          "The moment_id of each idea the sweep created, as capture_thought returned them.",
+        ),
+      },
+    },
+    async handler(args, { url, key }) {
+      return await post(url, key, {
+        kind: "sweep_close",
+        asked: args.asked,
+        produced: args.produced ?? [],
+        moments: args.moments ?? [],
+      });
     },
   },
 

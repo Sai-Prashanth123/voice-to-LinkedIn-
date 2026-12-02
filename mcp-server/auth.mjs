@@ -45,6 +45,14 @@ export const WRITE_TOOLS = new Set([
   "capture_thought",
   "answer_interview",
   "name_idea",
+  /*
+   * The weekly sweep. BOTH write, which is not obvious from either name: `start_sweep` reads like a
+   * read, and it syncs the question bank from the library before it can answer — a question Josh
+   * edited into set 2 this morning has to reach `question_stats` before it can be asked. And
+   * `finish_sweep` moves the two counters that decide whether his own questions get reworded.
+   */
+  "start_sweep",
+  "finish_sweep",
   // Paste in, post out. start_post captures; write_post files the extraction. Both write.
   "start_post",
   "write_post",

@@ -57,6 +57,7 @@ import {
   WRITTEN_UP,
 } from "../_shared/extraction.ts";
 import { appendMaterial } from "../_shared/handlers/material.ts";
+import { closeSweep, startSweep } from "../_shared/handlers/sweep.ts";
 import { applyDraft } from "../_shared/handlers/draft.ts";
 import { checkRetelling, dedupText, loadThresholds } from "../_shared/dedup.ts";
 import * as decisions from "./decisions.ts";
@@ -137,6 +138,20 @@ Deno.serve(async (req) => {
     name: (d, b) => nameIdea(d, b),
     skip_question: decisions.skipQuestion,
     end_interview: decisions.endInterview,
+
+    /*
+     * The weekly sweep — set 2 of his prompt set, which nothing has asked since `worker-sweep` went
+     * with Telegram on 9 October. Five questions, five ideas, no interview; see handlers/sweep.ts
+     * for why those are three separate decisions.
+     */
+    sweep_start: async (d) => {
+      const r = await startSweep(d);
+      return json(r.body, r.status);
+    },
+    sweep_close: async (d, b) => {
+      const r = await closeSweep(d, b as unknown as Record<string, unknown>);
+      return json(r.body, r.status);
+    },
 
     // Writing and judging.
     brief_read: (d, b) => recordBriefRead(d, b),
@@ -542,9 +557,41 @@ async function resemblesEarlier(
 }
 
 /** 4.1 — a thought, from a surface that is not Telegram. Named from their words, not by asking. */
+/**
+ * Which doors a capture may say it came through.
+ *
+ * `raw_capture` is the default and was, until 2 December, the only value this function could write.
+ * `prompted_session` was declared in `0001_extensions_and_types.sql`, offered as a `list_moments`
+ * filter, and used by `chooseNextQuestion` to decide whether sets 3 and 4 may be asked:
+ *
+ *     moment.source === "prompted_session" ? ["sitting", "thirty", "mine"] : ["mine"],
+ *
+ * Nothing wrote it. The three writers in this system set `claude_code`, `raw_capture` and
+ * `call_transcript`, so that condition has been false every time it has ever been evaluated and
+ * **52 of Josh's questions** — 22 in the longer sitting, 30 in the thirty prompts — were parsed,
+ * tagged, counted, eligible for rephrasing, and unaskable. A value nothing writes gating a branch
+ * nothing reaches, which is this repository's signature defect wearing its other face.
+ *
+ * The sweep writes it, because a sweep IS a prompted session: he was taken looking rather than
+ * arriving with something. So an idea that came out of a sweep can be interviewed with the doors
+ * clause 6 meant for it.
+ *
+ * An allow-list rather than a passthrough: the enum holds values with constraints attached to them.
+ * `moments_half_mined_is_automatic` permits `half_mined` only for `call_transcript | claude_code |
+ * slack`, so a caller that could name any source could file a row the triage path is supposed to
+ * own.
+ */
+const CAPTURE_SOURCES = ["raw_capture", "prompted_session"] as const;
+
 async function capture(
   db: SupabaseClient,
-  body: { text?: string; name?: string; interview?: boolean; moment_id?: number },
+  body: {
+    text?: string;
+    name?: string;
+    interview?: boolean;
+    moment_id?: number;
+    source?: string;
+  },
 ) {
   const text = String(body.text ?? "").trim();
   if (!text) return json({ error: "text is required" }, 400);
@@ -564,8 +611,16 @@ async function capture(
     return json(appended.body, appended.status);
   }
 
+  const asked = String(body.source ?? "raw_capture");
+  if (!(CAPTURE_SOURCES as readonly string[]).includes(asked)) {
+    return json({
+      error: `source must be one of ${CAPTURE_SOURCES.join(", ")}, not "${asked}". The other ` +
+        `moment_source values belong to paths with their own constraints.`,
+    }, 400);
+  }
+
   const { data: moment, error } = await db.from("moments").insert({
-    source: "raw_capture",
+    source: asked,
     status: "captured",
   }).select("id, ref").single();
   if (error || !moment) return json({ error: `could not create moment: ${error?.message}` }, 500);

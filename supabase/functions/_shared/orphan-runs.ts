@@ -59,6 +59,12 @@ export const NOT_A_WORKER_RUN: Record<string, string> = {
   interview_never_started:
     "A property of a moment — an idea that was captured and never interviewed. No run begins here, " +
     "so there is no end to wait for.",
+  weekly_sweep_started:
+    "A conversation, not a run. `weekly_sweep_finished` exists but is not owed: he can answer two " +
+    "questions and close the session, which is a normal sweep and not a disappearance. Treating " +
+    "this as a worker run would file an `error` event every time he stopped early — the " +
+    "cried-wolf channel this module's own header warns about, aimed at the one feature whose " +
+    "whole point is that ten minutes is the budget.",
 };
 
 /** How long a run may be in flight before its silence counts as a disappearance. */
