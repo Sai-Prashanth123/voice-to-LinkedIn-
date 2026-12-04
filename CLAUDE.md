@@ -462,3 +462,29 @@ of his own reference posts survived for weeks.
 
 `health`, then `system_status`. Three failures look identical and are not: an unreachable project, a
 rejected token, and a role with no grants. `health` tells them apart.
+
+## What a digest may carry off the machine
+
+15.4 says the Claude Code digest carries no code and no tool output. Reading a real one on
+4 December found two more categories nobody had thought of, and both were live:
+
+- **Injected context.** The guard was `!content.startsWith("<")` on the raw string. It tested
+  untrimmed text, so `<command-name>` records beginning with a newline got through; it only rejected
+  a message that STARTS with a tag, so a compaction message beginning with prose and carrying
+  `<system-reminder>` blocks inline went out whole — **including the user's email address**, to a
+  model, in a block headed "his words only". And the array branch had no filter at all, which is how
+  subagent hand-backs were being attributed to Josh in a prompt whose job is to work out what he
+  thinks.
+- **Pasted credentials.** One session contained a GitHub personal access token, typed into the chat
+  by hand. Ordinary prose with a token in the middle: no tag to strip, no reason to drop the message.
+
+`hisOwnWords` strips rather than rejects, so a reminder stapled to something he typed no longer
+costs him the sentence, and `buildDigest` sweeps the whole thing at the end — the one point
+everything passes through on its way off the machine, so the next field somebody adds is covered by
+default.
+
+**It is a floor, not a guarantee.** The credential list is shapes we recognise; an unrecognised
+secret still gets through. If you add anything to a digest, assume it can contain a key.
+
+And the general lesson, which this repo already knew: **none of this was visible from reading the
+code.** It took running the scanner over real sessions and reading the output.

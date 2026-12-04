@@ -464,6 +464,52 @@ const INJECTED_BLOCK =
 const STRAY_TAG = /<\/?[a-z][a-z0-9_-]*(\s[^>]*)?>/gi;
 
 /**
+ * Credential shapes, redacted before anything leaves this machine.
+ *
+ * FOUND BY READING A REAL DIGEST, 4 December 2026, and it is the reason to read output rather than
+ * reason about it. A session on this laptop contained a GitHub personal access token — pasted into
+ * the chat by hand, twice — and the digest was about to carry it to a model. The old filter could
+ * not have caught it: the message was ordinary prose with a token in the middle, so there was no
+ * tag to strip and no reason to drop it.
+ *
+ * Clause 15.4 is why the digest carries no code and no tool output. A pasted secret is a third
+ * category nobody had thought of, and it is the worst of the three: an email address identifies
+ * someone, a key lets somebody act.
+ *
+ * REDACTED, NOT DROPPED. The sentence around a token is usually his — "this is the github access
+ * token, use it" is a real instruction and part of what happened. Losing the sentence to protect
+ * the token would be the over-correction; the judge needs the former and must never see the latter.
+ *
+ * The list is shapes we can recognise, not a guarantee. It is a floor, like every other screen in
+ * this system, and an unrecognised secret still gets through — which is worth saying rather than
+ * implying the digest is now safe by construction.
+ */
+const SECRET_SHAPES = [
+  // GitHub: classic, fine-grained, and the app/OAuth families.
+  /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  // OpenAI / Anthropic style, including the project-scoped shapes.
+  /\bsk-[A-Za-z0-9_-]{20,}/g,
+  // Supabase's current key prefixes, and anything JWT-shaped (the older service keys).
+  /\bsb_(secret|publishable)_[A-Za-z0-9_-]{10,}/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // Apify, Slack, Google, AWS.
+  /\bapify_api_[A-Za-z0-9]{20,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\bAIza[A-Za-z0-9_-]{30,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  // A long opaque value introduced as a credential, whatever the vendor.
+  /\b(?:token|api[_-]?key|secret|password|passwd|bearer)\b\s*[:=]\s*["']?[A-Za-z0-9_\-.]{20,}["']?/gi,
+];
+
+/** Replace anything credential-shaped with a marker that says what was removed. */
+function withoutSecrets(text) {
+  let out = text;
+  for (const shape of SECRET_SHAPES) out = out.replace(shape, "[credential redacted]");
+  return out;
+}
+
+/**
  * Harness text that arrives as a user message with no tag around it, and is not Josh.
  *
  * Found by reading a real digest: three of the first fifteen "things Josh said" in one session were
@@ -514,7 +560,9 @@ const NOT_HIS_MESSAGE = [
  * protect them.
  */
 function hisOwnWords(raw) {
-  const text = String(raw ?? "").replace(INJECTED_BLOCK, " ").replace(STRAY_TAG, " ").trim();
+  const text = withoutSecrets(
+    String(raw ?? "").replace(INJECTED_BLOCK, " ").replace(STRAY_TAG, " "),
+  ).trim();
   if (!text) return "";
 
   // Injected whole, so dropped whole. See NOT_HIS_MESSAGE.
@@ -722,7 +770,19 @@ function buildDigest(s, verdict) {
     parts.push(`NOTABLE COMMANDS: ${s.commands.slice(0, 5).join(" | ")}`);
   }
 
-  return parts.join("\n").slice(0, MAX_DIGEST_CHARS);
+  /*
+   * ONE LAST PASS OVER THE WHOLE THING, which is the only guarantee worth having.
+   *
+   * `hisOwnWords` already redacts what he typed, but his messages are not the only thing in here:
+   * the assistant explanations are quoted, and NOTABLE COMMANDS carries real shell text including
+   * commit messages. A secret can arrive by any of those routes, and scrubbing each producer
+   * separately means the next field somebody adds is unprotected by default.
+   *
+   * This is the single point everything passes through on its way off the machine, so the sweep
+   * belongs here. Cheap, and it makes the guarantee a property of the digest rather than of
+   * remembering.
+   */
+  return withoutSecrets(parts.join("\n")).slice(0, MAX_DIGEST_CHARS);
 }
 
 function collapse(text, max) {

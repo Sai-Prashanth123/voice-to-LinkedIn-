@@ -19,7 +19,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { hisOwnWords, isProse, MIN_SCORE, substance } from "../cc-agent/index.mjs";
+import { buildDigest, hisOwnWords, isProse, MIN_SCORE, substance } from "../cc-agent/index.mjs";
 
 /**
  * A session, as `readSession` returns one.
@@ -310,4 +310,84 @@ test("an angle bracket he actually typed does not cost him the message", () => {
   // injected block.
   const out = hisOwnWords("<100 replies a week is the threshold where this starts to matter.");
   assert.ok(out.includes("100 replies a week"), "a message he typed was dropped as injected");
+});
+
+/* ── Credentials, which is the third thing 15.4 should always have covered ──── */
+
+/*
+ * FOUND BY READING A REAL DIGEST. A session on this machine contained a GitHub personal access
+ * token, pasted into the chat by hand, twice — and the digest was about to carry it to a model.
+ * Nothing could have caught it before: the message was ordinary prose with a token in the middle,
+ * so there was no tag to strip and no reason to drop the message.
+ *
+ * The fixtures below are INVALID BY CONSTRUCTION — deliberately too short, or with an obviously
+ * fake body — because a test fixture in a public repository is not a place to put a credential
+ * shape that could be mistaken for a live one. They still exercise the patterns.
+ */
+
+test("a pasted access token is redacted and the sentence around it is kept", () => {
+  const out = hisOwnWords(
+    'i have done repo public check it and this is the github access token use this ' +
+      'GITHUB_TOKEN = "github_pat_00FAKE0000FAKE0000FAKE0000FAKE0000"',
+  );
+  assert.ok(!out.includes("github_pat_00FAKE"), "A GITHUB TOKEN WOULD HAVE BEEN SENT TO A MODEL");
+  assert.ok(out.includes("[credential redacted]"), "it was removed without saying so");
+  assert.ok(
+    out.includes("repo public"),
+    "his sentence was thrown away with the token — the over-correction",
+  );
+});
+
+test("the shapes this system's own keys take are all redacted", () => {
+  const shapes = [
+    "ghp_000FAKE000FAKE000FAKE000",
+    "sk-000FAKE000FAKE000FAKE000FAKE",
+    "sb_secret_000FAKE000FAKE",
+    "eyJhbGciOiFAKE.eyJyb2xlIjoFAKE.00signatureFAKE",
+    "apify_api_000FAKE000FAKE000FAKE0",
+    "xoxb-000FAKE000FAKE",
+    "AKIA0000FAKE0000FAKE",
+  ];
+  for (const s of shapes) {
+    const out = hisOwnWords(`use this one for the run please: ${s} and tell me if it works`);
+    assert.ok(!out.includes(s), `a credential shape survived: ${s.slice(0, 12)}…`);
+    assert.ok(out.includes("tell me if it works"), "his words were dropped with the key");
+  }
+});
+
+test("a key named in prose is redacted even when the vendor is unknown", () => {
+  // The catch-all arm: a long opaque value introduced as a credential, whatever issued it.
+  const out = hisOwnWords('set api_key = "zzQW000FAKE000FAKE000FAKE00" before running it');
+  assert.ok(!out.includes("zzQW000FAKE"), "an unrecognised vendor's key survived");
+});
+
+test("an ordinary long word is not mistaken for a credential", () => {
+  // The cost of a false positive here is his own words disappearing, so the catch-all is anchored
+  // on a credential noun rather than on length alone.
+  const plain = "the prioritisation and territory conversations keep coming back to segmentation";
+  assert.equal(hisOwnWords(plain), plain);
+  const url = "see https://www.linkedin.com/posts/kyleasay_apollopartner-activity-7533812345678901234";
+  assert.equal(hisOwnWords(url), url, "a LinkedIn activity URL was redacted as a secret");
+});
+
+test("the whole digest is swept, not only his messages", () => {
+  /*
+   * His words are not the only thing in a digest: assistant explanations are quoted and NOTABLE
+   * COMMANDS carries real shell text including commit messages. Scrubbing each producer separately
+   * leaves the next field somebody adds unprotected by default, so the sweep is at the one point
+   * everything passes through on its way off the machine.
+   */
+  const s = session(
+    [para(900, "one"), para(900, "two"), para(900, "three")],
+    {
+      assistantSummaries: [
+        "I set the token to ghp_000FAKE000FAKE000FAKE000 and the push went through.",
+      ],
+      commands: ['git commit -m "use sk-000FAKE000FAKE000FAKE000FAKE for now"'],
+    },
+  );
+  const digest = buildDigest(s, substance(s, 0));
+  assert.ok(!digest.includes("ghp_000FAKE"), "a key in an assistant summary reached the digest");
+  assert.ok(!digest.includes("sk-000FAKE"), "a key in a commit message reached the digest");
+  assert.ok(digest.includes("[credential redacted]"));
 });
