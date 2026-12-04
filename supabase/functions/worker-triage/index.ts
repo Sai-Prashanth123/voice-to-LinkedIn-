@@ -39,16 +39,116 @@ Deno.serve(async (req) => {
   const db = admin();
   await loadSecrets(db);
 
-  // Ingest endpoint: cc-agent on Josh's machine POSTs digests here (4.4.1).
   if (req.method === "POST") {
     try {
       const body = await req.json();
+
+      /*
+       * JUDGE ONE DIGEST AND WRITE NOTHING. The capability whose absence caused the problem.
+       *
+       * Until 4 December the only way to see what the triage prompt did with a real session was to
+       * have a laptop send a digest on a two-hourly schedule and wait for a sweep — and if the
+       * judge surfaced anything, the result was a permanent row in Josh's idea bank (6.3). So
+       * iterating on the prompt cost either a deploy and a scheduler cycle, or a row that can only
+       * ever be killed and labelled. Nobody did it. The prompt ran for two months, produced three
+       * candidates, all three were discarded, and the question "is it the local filter or the
+       * prompt" had no cheap way of being asked.
+       *
+       * This is that way. It takes a digest in the request, builds the REAL system prompt from the
+       * LIVE library, calls the REAL model, and returns what came back. It touches no `jobs` row,
+       * writes no `moments`, sends no notice. The only trace is a `triage_judged` event marked
+       * `dry_run: true`, which is a log rather than content.
+       *
+       * It lives on the server rather than in `eval/` because this is where the model keys are: the
+       * workers read them from the vault at runtime, and nothing on a laptop should hold one.
+       */
+      if (body?.dry_run === true && typeof body?.digest === "string") {
+        return await judgeOnly(db, body);
+      }
+
+      // Ingest endpoint: cc-agent on Josh's machine POSTs digests here (4.4.1).
       if (body?.digests) return await ingestDigests(db, body);
     } catch { /* fall through to the sweep */ }
   }
 
   return await sweep(db);
 });
+
+/**
+ * Judge a digest with the real prompt and the live library, and write nothing but a log line.
+ *
+ * Deliberately NOT a flag threaded through `sweep`. Doing it that way means every write in
+ * `applyCandidates` grows an `if (!dryRun)`, and the one that gets forgotten writes a permanent row
+ * during what somebody believed was a dry run. This path cannot write a moment because it never
+ * calls the function that writes moments.
+ */
+async function judgeOnly(
+  db: SupabaseClient,
+  body: { digest: string; source?: MomentSource; session_id?: string; local_score?: number },
+): Promise<Response> {
+  const source = body.source ?? "claude_code";
+  if (!isTriageSource(source)) {
+    return json({ ok: false, error: `${source} has no triage prompt` }, 400);
+  }
+
+  const library = await loadLibrary(db, "triage");
+  const forThisSource = source === "claude_code" ? library.prompt : "";
+  const system = triageSystem(source, forThisSource, MIN_STRENGTH);
+
+  const result = await callStructured(TriageSchema, {
+    model: source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET,
+    system,
+    messages: [{ role: "user", content: body.digest.slice(0, 60_000) }],
+    effort: "medium",
+    maxTokens: 2000,
+    purpose: `triage_dry_run:${source}`,
+    promptVersion: PROMPT_VERSION,
+  }, { db });
+
+  const offered = result.candidates ?? [];
+  const wouldSurface = offered.filter((c) => Number(c.strength) >= MIN_STRENGTH);
+
+  await logEvent(db, "triage_judged", "info", {
+    dry_run: true,
+    source,
+    source_ref: body.session_id ?? null,
+    local_score: body.local_score ?? null,
+    offered: offered.length,
+    surfaced: 0,
+    would_surface: wouldSurface.length,
+    strengths: offered.map((c) => Number(c.strength)).filter((n) => Number.isFinite(n)),
+    library_version: source === "claude_code" ? library.version : null,
+    prompt_version: PROMPT_VERSION,
+    means:
+      "A dry run. The judge read this digest with the live library and nothing was written — no " +
+      "moment, no job, no notice. `surfaced` is 0 because this path cannot surface anything; read " +
+      "`would_surface` for what a real run would have filed.",
+  }).catch(() => {});
+
+  return json({
+    ok: true,
+    dry_run: true,
+    wrote_nothing: true,
+    source,
+    library_version: library.version,
+    prompt_version: PROMPT_VERSION,
+    prompt_chars: system.length,
+    min_strength: MIN_STRENGTH,
+    offered: offered.length,
+    would_surface: wouldSurface.length,
+    candidates: offered.map((c) => ({
+      summary: c.summary,
+      why_interesting: c.why_interesting,
+      strength: c.strength,
+      opening_question: c.opening_question,
+      names: c.names ?? [],
+      would_be_filed: Number(c.strength) >= MIN_STRENGTH,
+    })),
+    means: offered.length === 0
+      ? "The judge read it and found nothing. On a working session that is the expected answer."
+      : `${wouldSurface.length} of ${offered.length} would have cleared the strength bar.`,
+  });
+}
 
 /**
  * Accepts pre-filtered digests from Josh's machine. The local agent has already discarded the
