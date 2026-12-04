@@ -203,3 +203,69 @@ test("an empty library renders no library block at all", () => {
   assert.ok(!/WHO HE IS WRITING FOR/.test(bare), "an empty library still printed its heading");
   assert.ok(!/library/i.test(bare.split("THE BAR")[1] ?? ""), "something after the bar mentions it");
 });
+
+/* ── Which model judges, and the tool that answers it ───────────────────────── */
+
+test("one definition of which model judges, read by the real path and the dry run", async () => {
+  /*
+   * It was an inline ternary in `triageOne`, and when the dry-run route was added it wrote its own
+   * copy of the same ternary. Two answers to "which judge is production" — in the one place whose
+   * entire purpose is comparing against production. A default that had drifted would report a
+   * comparison that never happened, and the output could not have shown it.
+   */
+  const src = await Deno.readTextFile(new URL("../worker-triage/index.ts", import.meta.url));
+
+  const definitions = src.match(/source === "claude_code" \? MODELS\./g) ?? [];
+  assert.equal(
+    definitions.length,
+    1,
+    `the model choice is written ${definitions.length} times; the dry run must share modelFor()`,
+  );
+  assert.match(src, /const model = modelFor\(p\.source\)/, "triageOne no longer uses modelFor");
+  assert.match(src, /tier \? DRY_RUN_TIERS\[tier\] : modelFor\(source\)/, "the dry run has its own default again");
+});
+
+test("the model choice carries a measurement, not an argument", () => {
+  /*
+   * This is a comment test, which is unusual and deliberate. The choice of model here was made on a
+   * volume premise (~700 sessions a month) that quietly became false, and the symptom of getting it
+   * wrong is a judge that looks like it is working and is simply not good enough at the task —
+   * invisible from any output. So the line is allowed to say CHEAP only while it also says what was
+   * measured. If someone changes the model, they have to change the measurement too, which means
+   * taking one.
+   */
+  const src = Deno.readTextFileSync(new URL("../worker-triage/index.ts", import.meta.url));
+  const fn = src.slice(src.indexOf("function modelFor"), src.indexOf("async function judgeOnly"));
+
+  assert.ok(!/700 sessions\/month even after local filtering\), so it/.test(fn), "the dead premise is back as the live reason");
+  assert.match(fn, /READ_PER_WEEK/, "the real volume is not stated");
+  assert.match(fn, /measured 4 December 2026|Six dry runs/, "no measurement is recorded for the choice");
+  assert.match(fn, /dry_run: true, model: "mid"/, "the way to re-ask the question is not written down");
+});
+
+test("the dry run refuses an unknown tier rather than falling back", async () => {
+  /*
+   * A typo defaulting to the production model would report a comparison that did not happen, which
+   * is worse than no comparison: the whole point of the route is telling two judges apart. Asserted
+   * from the source because running it needs a model call.
+   */
+  const src = await Deno.readTextFile(new URL("../worker-triage/index.ts", import.meta.url));
+  const fn = src.slice(src.indexOf("async function judgeOnly"), src.indexOf("async function ingestDigests"));
+
+  assert.match(fn, /!\(asked in DRY_RUN_TIERS\)/, "an unknown tier is not checked");
+  assert.match(fn, /Refused rather than defaulted/, "the refusal does not say why it refuses");
+  // And the model used is reported, or a comparison cannot say which judge produced which verdict.
+  assert.match(fn, /model_tier: tier \?\? "default"/, "the dry run does not report which tier ran");
+});
+
+test("only the dry run may choose a model", () => {
+  /*
+   * The real path must not be steerable per request. A caller that could pick the model could pick
+   * the cheapest one and quietly lower the bar on what reaches Josh — the same authority argument
+   * cc-submit makes about the strength bar and the daily cap.
+   */
+  const src = Deno.readTextFileSync(new URL("../worker-triage/index.ts", import.meta.url));
+  const sweep = src.slice(src.indexOf("async function sweep"), src.indexOf("function isTriageSource"));
+  assert.ok(!/DRY_RUN_TIERS/.test(sweep), "the sweep can reach the tier override");
+  assert.ok(!/body\.model|\.model\b/.test(sweep), "the sweep reads a model from somewhere");
+});

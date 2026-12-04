@@ -33,7 +33,7 @@ Anthropic pricing per million tokens: Opus 5 $5 in / $25 out, Sonnet 5 $3 / $15,
 | The gate (8 independent checks per draft) | Opus 5 | $6 |
 | The interview (~120 moments) | Sonnet 5 | $8 |
 | Call transcript triage (~40 calls) | Sonnet 5 | $3 |
-| Claude Code triage (~700 sessions) | Haiku 4.5 → Sonnet 5 | $2 |
+| Claude Code triage (~43 sessions) | Haiku 4.5 | under $1 |
 | Learning loop and monthly reports | Opus 5 | $2 |
 | Transcription (~200 minutes) | Deepgram | $2 |
 | Embeddings for dedup | Hugging Face `bge-m3` | $0 on the free tier |
@@ -146,9 +146,26 @@ We will raise these with you rather than letting them appear on a bill:
 - **Gate rejection rate.** If early drafts fail the gate often, each moment costs up to three drafts
   and three full gate passes. Expect this to be higher in the first weeks and to fall as the library
   is tuned.
-- **Claude Code volume.** Budgeted at ~700 sessions a month reaching the server. The local agent
-  filters hard before anything is sent, and we will calibrate it against your actual machine
-  (`node eval/calibrate-cc.mjs`) rather than assumed thresholds.
+- **Claude Code volume — revised down, 4 December 2026.** This said ~700 sessions a month reaching
+  the server. It is now about **43**, and the line in the table above moved from $2 to under $1.
+
+  The local filter was rebuilt that day. It no longer decides whether a session is *interesting* —
+  it measures whether there is enough of your own writing in one to be worth a model reading it, and
+  the reader judgement happens on the server against your `audience` library section. The budget it
+  aims at is explicit: `READ_PER_WEEK = 10`, roughly 43 model reads a month.
+
+  **The per-call cost went up and the monthly total went down**, which is worth saying plainly
+  rather than letting it arrive on a bill. Each call now carries your library in the prompt — about
+  8,300 characters against roughly 1,200 before — so a single judgement costs several times what it
+  used to. There are simply a fifteenth as many of them.
+
+  **The model stayed on Haiku, and that is now a measurement rather than an assumption.** The old
+  reason for the cheap model was the 700 figure, which is gone, so it was re-tested: six runs, three
+  on Haiku and three on Sonnet, over the same four sessions. Identical decisions every time, and no
+  consistent difference in the quality of the writing. Upgrading would have cost more for nothing
+  anyone could measure. `node eval/calibrate-cc.mjs` still calibrates the local filter against your
+  own machine rather than an assumed threshold, and the model can be re-tested the same way at any
+  time without writing anything to your idea bank.
 - **Storage growth.** Audio accumulates and is never deleted, because 6.3 forbids it. Around 2 GB a
   year. Well inside Pro's 100 GB, but it is a line that only goes up.
 

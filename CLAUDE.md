@@ -143,6 +143,18 @@ never have a key, so it cannot judge, and the server cannot read his disk.
   reached through the `triage` view in `views.ts`. So a rule Josh adds to `audience` steers the
   scanner with no deploy — the only steering wheel he has on this feature.
 
+**The judge is Haiku, and that is measured rather than assumed.** It used to be Haiku because
+Claude Code was "the cost driver (~700 sessions/month)" — a figure `READ_PER_WEEK = 10` reduced to
+about 43, which also made it the *lowest* volume triage path rather than the highest. So the reason
+died and the choice was re-tested: six dry runs, three per tier, over three real working sessions and
+one synthetic session carrying a finding. **Identical decisions every run, and no consistent
+difference in the writing.** There was nothing to buy by upgrading.
+
+Re-ask it rather than reasoning about it: `POST worker-triage { dry_run: true, digest, model: "mid" }`
+puts the same material in front of another tier and **writes nothing** — no moment, no job, no
+notice. That route is also the only way to iterate on the prompt at all, and its absence is why the
+prompt went two months untested.
+
 **It asked the wrong question for two months.** The old selector scored a session for being
 *unusual*, and discarded anything where he had not used a reflective keyword before any model saw
 it. It ran once, on 5 October, produced three candidates, and all three were killed or parked. Two of

@@ -17,7 +17,7 @@
  */
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { callStructured, MODELS } from "../_shared/llm.ts";
+import { callStructured, MODELS, type ModelId } from "../_shared/llm.ts";
 import { admin, getSetting, logEvent } from "../_shared/db.ts";
 import { loadSecrets } from "../_shared/secrets.ts";
 import { json } from "../_shared/jobs.ts";
@@ -82,21 +82,109 @@ Deno.serve(async (req) => {
  * during what somebody believed was a dry run. This path cannot write a moment because it never
  * calls the function that writes moments.
  */
+/**
+ * Which model a dry run may ask for, by capability tier rather than by vendor.
+ *
+ * WHY AN OVERRIDE EXISTS AT ALL. The judge's model was chosen on a volume premise, and a premise
+ * changes quietly. Without a way to put the same digest in front of two models, "is the cheap one
+ * good enough at this" is an argument rather than a measurement — and the thing it is now being
+ * asked to do is a reader judgement, not the four-way category match it was picked for.
+ *
+ * Only the dry run takes it. The real path must not be steerable per request: a caller that could
+ * pick the model could pick the cheapest one and quietly lower the bar on what reaches Josh.
+ */
+const DRY_RUN_TIERS = {
+  cheap: MODELS.HAIKU,
+  mid: MODELS.SONNET,
+  strong: MODELS.OPUS,
+} as const;
+
+/**
+ * Which model judges a source. ONE definition, read by the real path and by the dry run's default.
+ *
+ * It was an inline ternary in `triageOne`. The dry run then wrote its own copy of the same ternary,
+ * which is two answers to "which judge is production" the moment either changes — and the dry run
+ * exists specifically to compare against production. A default that had silently drifted would make
+ * every comparison it reported wrong in a way the output could not show.
+ */
+function modelFor(source: TriageSource): ModelId {
+  /*
+   * `claude_code` stays on the cheap tier — and the reason has been replaced, because the old one
+   * was void.
+   *
+   * THE REASON THAT DIED. The comment here read: "Claude Code volume is the cost driver (~700
+   * sessions/month even after local filtering), so it gets the cheap model. Transcripts and Slack
+   * are lower volume and carry more nuance." Both halves moved on 4 December. `READ_PER_WEEK = 10`
+   * in cc-agent puts this path at about 43 calls a month, not 700 — an order of magnitude less, and
+   * now LOWER than the transcript path it was being contrasted with. And the question changed from
+   * "did one of four things happen" to "read this against a buyer profile and find the one finding
+   * underneath the mechanics, or correctly say there is none", which is the kind of judgement a
+   * cheap model should be worst at.
+   *
+   * So the expectation going in was that this had to be upgraded.
+   *
+   * THE REASON THAT REPLACED IT, measured 4 December 2026 rather than argued. Six dry runs, three
+   * per tier, over four digests: three real working sessions from a development laptop and one
+   * synthetic session carrying a finding a VP of Sales could act on.
+   *
+   *   CHEAP  3 real -> 0 candidates.  synthetic -> 1 at strength 5, three times out of three.
+   *   MID    3 real -> 0 candidates.  synthetic -> 1 at strength 5, three times out of three.
+   *
+   * Identical decisions, every run. The `why_interesting` wording varies between runs within each
+   * tier by about as much as it varies between tiers, and neither tier was consistently sharper —
+   * MID's best run and CHEAP's best run were equivalent, and so were their vaguest. There is no
+   * measured difference to buy.
+   *
+   * So this is unchanged, which is the same line for a sound reason instead of a dead one. The
+   * honest caveats: one positive case, and it was written for the test rather than taken from his
+   * work. A harder or more ambiguous session might separate the tiers, and that session does not
+   * exist here — only his machine has the material that would settle it.
+   *
+   * RE-ASK IT RATHER THAN REASONING ABOUT IT. POST `{ dry_run: true, model: "mid" }` with a digest
+   * puts the same material in front of another tier and writes nothing. That route is why this
+   * comment contains a measurement instead of an argument.
+   */
+  return source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET;
+}
+
 async function judgeOnly(
   db: SupabaseClient,
-  body: { digest: string; source?: MomentSource; session_id?: string; local_score?: number },
+  body: {
+    digest: string;
+    source?: MomentSource;
+    session_id?: string;
+    local_score?: number;
+    model?: string;
+  },
 ): Promise<Response> {
   const source = body.source ?? "claude_code";
   if (!isTriageSource(source)) {
     return json({ ok: false, error: `${source} has no triage prompt` }, 400);
   }
 
+  /*
+   * REFUSED rather than defaulted. A typo falling back to the production model would report a
+   * comparison that never happened, which is worse than no comparison — the whole point of this
+   * route is to tell two judges apart.
+   */
+  const asked = body.model;
+  if (asked !== undefined && !(asked in DRY_RUN_TIERS)) {
+    return json({
+      ok: false,
+      error: `model must be one of ${Object.keys(DRY_RUN_TIERS).join(", ")}, not "${asked}". ` +
+        `Refused rather than defaulted, so a typo cannot report a comparison that did not happen.`,
+    }, 400);
+  }
+
+  const tier = asked as keyof typeof DRY_RUN_TIERS | undefined;
+  const model = tier ? DRY_RUN_TIERS[tier] : modelFor(source);
+
   const library = await loadLibrary(db, "triage");
   const forThisSource = source === "claude_code" ? library.prompt : "";
   const system = triageSystem(source, forThisSource, MIN_STRENGTH);
 
   const result = await callStructured(TriageSchema, {
-    model: source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET,
+    model,
     system,
     messages: [{ role: "user", content: body.digest.slice(0, 60_000) }],
     effort: "medium",
@@ -111,6 +199,10 @@ async function judgeOnly(
   await logEvent(db, "triage_judged", "info", {
     dry_run: true,
     source,
+    // Which judge produced this. Without it a comparison cannot say which model said what, and the
+    // event log would hold two verdicts on the same digest with nothing to tell them apart.
+    model,
+    model_tier: tier ?? "default",
     source_ref: body.session_id ?? null,
     local_score: body.local_score ?? null,
     offered: offered.length,
@@ -130,6 +222,8 @@ async function judgeOnly(
     dry_run: true,
     wrote_nothing: true,
     source,
+    model,
+    model_tier: tier ?? "default",
     library_version: library.version,
     prompt_version: PROMPT_VERSION,
     prompt_chars: system.length,
@@ -396,9 +490,7 @@ async function triageOne(
   room: number,
   library: { prompt: string; version: number },
 ): Promise<number> {
-  // Claude Code volume is the cost driver (~700 sessions/month even after local filtering), so it
-  // gets the cheap model. Transcripts and Slack are lower volume and carry more nuance.
-  const model = p.source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET;
+  const model = modelFor(p.source);
 
   /*
    * ONLY `claude_code` IS GIVEN THE LIBRARY, and the asymmetry lives here where a test can see it.
