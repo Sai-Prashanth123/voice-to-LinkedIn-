@@ -54,6 +54,24 @@ const INFO = `${REPO}/mcp-server/build-info.mjs`;
  * reads, which now counts the gate's checks rather than stating a number. A worker left off this
  * list is a worker whose fix never reaches him — the push is only half of it.
  */
+/*
+ * `worker-triage` joined on 4 December, and the way it was found is the whole argument for this
+ * comment existing.
+ *
+ * The session scanner was rebuilt that day: a new `triage` library view, a new system prompt, the
+ * reader judgement, `triage_judged`, the notice, candidate naming, the duplicate guard. All of it
+ * pushed, typechecked, tested, and deployed — except `worker-triage` was not on this list, so the
+ * one function that does the judging never received any of it.
+ *
+ * It was invisible for the worst possible reason: `get_triage_brief` lives in `mcp`, which IS on
+ * this list. So the live brief returned the new prompt, the verification passed, and both surfaces
+ * reported the new commit. Everything a person would check said yes. The only thing that gave it
+ * away was reading the list of functions this script prints after it runs.
+ *
+ * That is 27 October again — "two features were deployed, live and completely inert, and nothing
+ * Josh or we could read would have said so" — which is the fault this entire script exists to
+ * close, arriving through the one door it left open.
+ */
 const DEFAULT_FUNCTIONS = [
   "cc-submit",
   "mcp",
@@ -62,6 +80,7 @@ const DEFAULT_FUNCTIONS = [
   "worker-corpus",
   "worker-select",
   "worker-ops",
+  "worker-triage",
 ];
 const functions = process.argv.slice(2).filter((a) => !a.startsWith("-"));
 const targets = functions.length > 0 ? functions : DEFAULT_FUNCTIONS;
