@@ -489,6 +489,16 @@ rejected token, and a role with no grants. `health` tells them apart.
   thinks.
 - **Pasted credentials.** One session contained a GitHub personal access token, typed into the chat
   by hand. Ordinary prose with a token in the middle: no tag to strip, no reason to drop the message.
+  A second pass found this system's **own** console key, `xp_live_…`, the same way — which no
+  vendor-specific pattern matched and which took a shape rule.
+- **`api-request-blob` events, and this was the root cause of most of it.** Claude Code logs a
+  replay of each API request as an event of that type whose `message.role` is `"user"`. So
+  `message.role ?? type` counted every one as Josh talking, and inside one is a second copy of the
+  message he just typed, the skill preambles, `"Tool loaded."`, the harness's own
+  *"The user sent a new message while you were working…"* wrapper, and the `<system-reminder>`
+  blocks. **Every message appeared twice**: 215 of "his" messages became 129 once it was fixed, 58
+  became 35. The duplicates were inflating `substance` too, so the local score was measuring the
+  harness as much as the man. A genuine turn is `type: "user"` with `isSidechain !== true`.
 
 `hisOwnWords` strips rather than rejects, so a reminder stapled to something he typed no longer
 costs him the sentence, and `buildDigest` sweeps the whole thing at the end — the one point

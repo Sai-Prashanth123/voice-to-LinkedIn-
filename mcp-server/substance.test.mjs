@@ -391,3 +391,83 @@ test("the whole digest is swept, not only his messages", () => {
   assert.ok(!digest.includes("sk-000FAKE"), "a key in a commit message reached the digest");
   assert.ok(digest.includes("[credential redacted]"));
 });
+
+/* ── api-request-blob: one cause behind four digest defects ─────────────────── */
+
+test("a harness API-request replay is not a turn Josh took", async () => {
+  /*
+   * THE ROOT CAUSE, found on the third pass of reading real output.
+   *
+   * Claude Code logs a replay of each API request as `type: "api-request-blob"` whose
+   * `message.role` is "user", because that is the API's shape. `readSession` resolved the role as
+   * `message.role ?? type`, so every one of them counted as Josh talking. Inside one:
+   *
+   *   · a second copy of the message he had just typed  → EVERY message appeared twice
+   *   · "Base directory for this skill: … # Brainstorming …"
+   *   · "Tool loaded."
+   *   · "The user sent a new message while you were working: …"
+   *   · the <system-reminder> blocks hisOwnWords had to strip downstream
+   *
+   * Measured on one real session: 215 "his" messages became 129 once this was fixed; on another,
+   * 58 became 35. The duplicates were also inflating `substance`, so the local score was measuring
+   * the harness as much as the man.
+   */
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { readSession } = await import("../cc-agent/index.mjs");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cc-blob-"));
+  const file = path.join(dir, "s.jsonl");
+  const real = "I want to know whether the ordering is the only cause of this or not at all.";
+
+  writeFileSync(
+    file,
+    [
+      JSON.stringify({ type: "user", isSidechain: false, message: { role: "user", content: real } }),
+      // The replay of that same request, which is where every duplicate came from.
+      JSON.stringify({ type: "api-request-blob", message: { role: "user", content: real } }),
+      JSON.stringify({ type: "api-request-blob", message: { role: "user", content: "Tool loaded." } }),
+      JSON.stringify({
+        type: "api-request-blob",
+        message: { role: "user", content: "Base directory for this skill: /x # Brainstorming You are very good at building." },
+      }),
+      // A subagent's side conversation is another model's words, like a subagents/ directory.
+      JSON.stringify({ type: "user", isSidechain: true, message: { role: "user", content: "subagent говорит something entirely." } }),
+      "",
+    ].join("\n"),
+  );
+
+  const s = await readSession(file);
+  assert.equal(s.userMessages.length, 1, `expected 1 real turn, got ${s.userMessages.length}: ${JSON.stringify(s.userMessages)}`);
+  assert.equal(s.userMessages[0], real);
+  assert.equal(s.turns, 1, "a replayed request was counted as a turn");
+});
+
+test("a skill's own preamble is not something he said", () => {
+  // Injected as a GENUINE type: "user" event, so the api-request-blob fix does not reach it. It is
+  // instructions to a model, and a judge reading it would take a skill's opinions for his.
+  assert.equal(
+    hisOwnWords("Base directory for this skill: C:/x/skills/brainstorming # Brainstorming You are very good at building."),
+    "",
+  );
+});
+
+test("a vendor key in <prefix>_live_ shape is redacted", () => {
+  /*
+   * Found in a real session: this system's OWN console key, `xp_live_…`, pasted by hand. None of
+   * the vendor-specific patterns matched it — it took a shape rule.
+   */
+  const out = hisOwnWords(
+    "xp_live_00fake00_0000000000000000000000000000000000000000000000000000000000000000 api key you can use",
+  );
+  assert.ok(!out.includes("xp_live_00fake"), "AN API KEY WOULD HAVE BEEN SENT TO A MODEL");
+  assert.ok(out.includes("api key you can use"), "his sentence went with it");
+});
+
+test("a git SHA is not mistaken for a credential", () => {
+  // The long-hex rule is set at 48 characters and not 40 for exactly this: commit commands reach
+  // the digest legitimately, and no credential this system has seen is 40 hex.
+  const sha = "a".repeat(40);
+  assert.ok(hisOwnWords(`check commit ${sha} and tell me what changed in it please`).includes(sha));
+});
