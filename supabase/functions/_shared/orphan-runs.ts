@@ -38,7 +38,26 @@ import { logEvent } from "./db.ts";
  * and said so. The question here is only ever "did it report at all".
  */
 export const RUN_FAMILIES: Record<string, readonly string[]> = {
-  corpus_started: ["corpus_refreshed", "corpus_failed", "corpus_blocked"],
+  /*
+   * `corpus_job_waiting` IS a terminal event, and leaving it out cried wolf on 3 December.
+   *
+   * When `collectThenSubmit` finds the job an earlier run submitted still running, it logs that and
+   * returns — deliberately, because the whole point of the two-phase split is that the next run
+   * collects it. That is a run which reached its own end and said so. With only the three outcomes
+   * below listed, every correct wait was filed 20 minutes later as a disappearance at
+   * `severity: "error"` — into the channel this file's own header says must not be taught to be
+   * ignored. The first one fired on a run that worked.
+   *
+   * The creator poll never had this problem: it files `creator_poll_ran` even when the collect is
+   * still pending, with `collected_job: null`. Two workers, two shapes, and only one of them needed
+   * a fourth terminal.
+   */
+  corpus_started: [
+    "corpus_refreshed",
+    "corpus_failed",
+    "corpus_blocked",
+    "corpus_job_waiting",
+  ],
   creator_poll_started: [
     "creator_poll_ran",
     "creator_poll_idle",

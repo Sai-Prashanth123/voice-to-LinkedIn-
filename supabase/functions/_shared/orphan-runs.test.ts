@@ -79,6 +79,57 @@ test("a run that failed properly is NOT reported as vanished", async () => {
   );
 });
 
+test("a corpus run that is waiting for its job has NOT vanished", async () => {
+  /*
+   * THE FALSE ALARM THIS CLOSES, AND IT FIRED ON A RUN THAT WORKED.
+   *
+   * 3 December 08:00: `worker_run_vanished` was filed against the `corpus_started` of 2 December
+   * 13:17:45 — a run that had collected nothing because the job submitted 72 seconds earlier was
+   * still running, logged `corpus_job_waiting`, and returned. That is the two-phase split behaving
+   * exactly as designed, and it was reported as a disappearance at `severity: "error"`.
+   *
+   * The cost is not a stray row. `worker-ops` aggregates error events and tells Josh, and this
+   * module's own header is three paragraphs about not building a channel he learns to ignore. A
+   * check that cries wolf on the happy path is worse than no check.
+   */
+  const db = fakeDb({
+    system_events: [
+      { id: 9001, kind: "corpus_started", severity: "info", created_at: at("2026-11-19T06:00:00.000Z") },
+      {
+        id: 9002,
+        kind: "corpus_job_waiting",
+        severity: "info",
+        created_at: at("2026-11-19T06:00:01.000Z"),
+        detail: { job: 67002 },
+      },
+    ],
+  });
+  await reportVanishedRuns(db, NOW);
+
+  const vanished = events(db).filter((r) => r.kind === VANISHED_KIND);
+  assert.equal(
+    vanished.length,
+    0,
+    "a run that reported it was waiting for its job was called a disappearance",
+  );
+});
+
+test("waiting is listed as a terminal for corpus, and only for corpus", async () => {
+  /*
+   * Pinned both ways. The creator poll files `creator_poll_ran` even while a collect is pending —
+   * with `collected_job: null` — so it needs no fourth terminal, and adding one there would make a
+   * genuinely torn-down poll look like a healthy wait.
+   */
+  assert.ok(
+    RUN_FAMILIES.corpus_started.includes("corpus_job_waiting"),
+    "a waiting corpus run will be reported as vanished again",
+  );
+  assert.ok(
+    !RUN_FAMILIES.creator_poll_started.includes("creator_poll_job_waiting"),
+    "the poll does not end on a wait — it files creator_poll_ran either way",
+  );
+});
+
 test("a later run's finish does not close an earlier run's silence", async () => {
   /*
    * Two starts, one terminal, and it belongs to the second. Without the next-start boundary the
