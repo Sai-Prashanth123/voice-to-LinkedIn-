@@ -56,6 +56,7 @@ import {
   CHECK_SEES_SOURCE,
   DRAFTING_SECTIONS,
   GATING_SECTIONS,
+  TRIAGE_SECTIONS,
   renderLibrary,
 } from "../supabase/functions/_shared/views.ts";
 
@@ -208,6 +209,14 @@ const drafting = (args = {}, st = state()) =>
 const gating = (args = {}, db = fakeDb(state())) =>
   call("get_gate_brief", { draft_id: 7, ...args }, db);
 
+/*
+ * The triage view, added 4 December. It joins this loop because the session judge is now a library
+ * reader like the others, and the same thing can go wrong: an index naming a section the resource
+ * cannot serve tells the reader the standard is one call away when the call fails.
+ */
+const triaging = (args = {}, db = fakeDb(state())) =>
+  call("get_triage_brief", { source: "claude_code", ...args }, db);
+
 /* ── The budgets ──────────────────────────────────────────────────────────── */
 
 /*
@@ -358,6 +367,7 @@ async function readUri(db, uri) {
 for (const [view, sections, fetchBrief] of [
   ["drafting", DRAFTING_SECTIONS, drafting],
   ["gating", GATING_SECTIONS, gating],
+  ["triage", TRIAGE_SECTIONS, triaging],
 ]) {
   test(`every library:// URI the ${view} brief prints resolves, and the set is exactly the view`, async () => {
     const st = state();
@@ -370,8 +380,8 @@ for (const [view, sections, fetchBrief] of [
     assert.deepEqual(
       [...printed].sort(),
       [...sections].map((k) => `library://${k}`).sort(),
-      `the ${view} index and ${view === "drafting" ? "DRAFTING_SECTIONS" : "GATING_SECTIONS"} ` +
-      `disagree — one of them is wrong about what this view may read`,
+      `the ${view} index and the ${view.toUpperCase()} view disagree — one of them is wrong ` +
+      `about what this view may read`,
     );
 
     for (const uri of printed) {

@@ -11,7 +11,7 @@
  * instruction rather than guessed at.
  */
 
-export const PROMPT_VERSION = "2026-11-18.1";
+export const PROMPT_VERSION = "2026-12-04.1";
 
 /* ────────────────────────────────────────────────────────────────────────── *
  * THE INTERVIEW (clause 5)
@@ -1170,27 +1170,142 @@ interviewed about. You never conclude what he thinks.
 Be hard to impress. Surfacing too much is worse than surfacing nothing: he will stop reading them,
 and then the input is dead. A quiet day producing nothing is a correct outcome, not a failure.`;
 
-export const TRIAGE_CLAUDE_CODE_SYSTEM =
-  `${TRIAGE_PREAMBLE}
+/** The three things that get triaged. Spelled out here because this file imports nothing. */
+export type TriageSource = "claude_code" | "call_transcript" | "slack";
 
-You are reading a digest of a Claude Code working session. Josh spends most of his working day in
+/**
+ * The strength a candidate clears to be worth Josh's attention at all.
+ *
+ * IT LIVES HERE RATHER THAN WITH THE FILTER THAT APPLIES IT, and that is a runtime constraint
+ * rather than a preference. `_shared/triage.ts` applies it, and `get_triage_brief` has to state it
+ * — but `triage.ts` imports the Supabase client, `db.ts` and `idea-names.ts`, so Node cannot read
+ * it, and `brief.mjs` is Node. This file is the one module in the pair that imports nothing, by
+ * design, precisely so both runtimes can read it.
+ *
+ * `triage.ts` re-exports it, so every existing `import { MIN_STRENGTH } from "./triage.ts"` is
+ * unchanged and there is still exactly one definition. The number is stated in the prompt AND
+ * enforced after the model, which is the reason it has to be visible from both sides.
+ */
+export const MIN_STRENGTH = 4;
+
+/**
+ * The bar, as one definition.
+ *
+ * It was two: this text, and a hand-written `the_bar` array in `get_triage_brief` that restated it
+ * for a human-driven session. Two statements of one standard is the fault this repository keeps
+ * finding — the brief's copy still said "Strength 4 or 5" in prose that no longer matched the
+ * prompt, and nothing would have told anyone. The prompt below renders these lines and the brief
+ * returns the same array, so they cannot disagree.
+ *
+ * `minStrength` arrives as an argument rather than an import because this file imports nothing by
+ * design and has to stay readable by Node as well as Deno.
+ */
+export function TRIAGE_BAR(minStrength: number, source: TriageSource): readonly string[] {
+  const everywhere = [
+    `Strength ${minStrength} or 5 out of 5. Anything below is discarded before Josh sees it, ` +
+    `whatever you write about it.`,
+    `Summarise what HAPPENED, neutrally. Never what Josh concluded — the interview is what finds ` +
+    `that out.`,
+    `Record every person and company named. None may be used until Josh clears them for a ` +
+    `specific post.`,
+    `An empty list is the expected result most of the time. Do not pad it.`,
+  ];
+
+  if (source !== "claude_code") return everywhere;
+
+  return [
+    ...everywhere,
+    `5 — a decision his reader is facing now, carried by a specific number, choice or person in ` +
+    `Josh's own words.`,
+    `4 — a finding that would change what his reader does, even though the session was ordinary.`,
+    `3 — true, and interesting to someone who builds things. Nothing changes for a VP of Sales. ` +
+    `Three is an answer, not a near miss to round up.`,
+    `1-2 — the work itself.`,
+  ];
+}
+
+/**
+ * The claude_code block. The question it asks changed on 4 December 2026 and the old one is the
+ * whole reason this input was dead.
+ *
+ * WHAT THE OLD QUESTION PRODUCED
+ *
+ * It asked whether a session was UNUSUAL, in four bullets: something broke oddly, something got
+ * built, an assumption turned out wrong, a decision changed. It ran once, on 5 October, produced
+ * three candidates in two months, and all three were killed or parked. Their own text is the
+ * evidence — two of the three opened `why_interesting` with the literal words "An assumption
+ * turned out to be wrong", which is the third bullet quoted back. The model was not finding an
+ * idea; it was matching the list it had been handed. And every one of the three was about
+ * developer tooling: Dust, Exa, Deepline CLI, an agentic OS. The gate had already recorded the
+ * same fault on a draft — "the only concrete anchor, 'Claude Code and Deepline CLI', points at
+ * developer tooling".
+ *
+ * THE TRAP THIS PARAGRAPH EXISTS TO AVOID
+ *
+ * The audience section is written as cutting rules for a DRAFT. It names four things that fail for
+ * this reader, and a Claude Code session is all four: it is narration of the work, it is the
+ * mechanics of a build, it is method rather than findings. Handed those as tests the SESSION must
+ * pass, a judge rejects every session it is ever shown — the same silence as before, reached from
+ * the opposite side, and it would look exactly like appropriate selectivity. So the bridge is
+ * stated explicitly, and `triage-inputs-agree.test.ts` fails if it goes missing.
+ */
+const TRIAGE_CLAUDE_CODE_BLOCK =
+  `You are reading a digest of a Claude Code working session. Josh spends most of his working day in
 these, and almost none of it is worth a post. That is the point.
 
-Surface a session ONLY if one of these is genuinely true:
+THE QUESTION, AND IT IS NOT THE ONE THIS USED TO ASK.
 
-  - something broke and got fixed in an odd or surprising way
-  - something got built that had not been built before
-  - an assumption turned out to be wrong
-  - a decision changed
+Until 4 December 2026 this asked whether a session was UNUSUAL. It produced three candidates in two
+months and every one of them was killed or parked, because "unusual to someone building software"
+and "useful to a VP of Sales" are different things. Do not look for surprise.
 
-Routine work produces nothing. Shipping a feature that went as planned is not a story. Fixing a
-typo is not a story. Installing a dependency is not a story. If you are reaching to justify it,
-the answer is no.`;
+Ask instead: after reading a post that came out of this session, could the reader described below
+make a decision they could not make before?
 
-export const TRIAGE_TRANSCRIPT_SYSTEM =
-  `${TRIAGE_PREAMBLE}
+READ THE LIBRARY BELOW AS RULES ABOUT A POST, NOT AS TESTS THIS SESSION MUST PASS.
 
-You are reading a transcript of a call Josh was on. Look for the moments a post could come from:
+This is the one way to get this wrong, and it would look exactly like working well. The audience
+section names things that fail for this reader — narration of the work, the mechanics of a build,
+method instead of findings. A working session is almost entirely those things. Apply them as a
+filter on the SESSION and you will reject every session you are ever shown.
+
+They are rules about what a POST may contain. Your job is to find, inside a session made almost
+entirely of mechanics, the one finding or the one decision underneath it that changes something for
+that reader — and to state the candidate as that finding, with the mechanics left out. If the only
+thing you can find is the work itself, there is no candidate, and saying so is correct.
+
+WHAT THE OLD QUESTION PRODUCED, SO YOU CAN RECOGNISE IT
+
+  - "transitioning from coding an agentic OS to authoring publishing metadata"
+  - "the historical data was not accessible via automated tools like Dust"
+  - "relying solely on one search tool (Exa) ... pivot toward a broader set of scrapers"
+
+All three were discarded. Each is a true account of what a tool did. None of them changes a decision
+anyone running an outbound team could make. If your candidate reads like one of those, it is not a
+candidate.
+
+"COULD ANYONE ELSE HAVE WRITTEN THIS?" IS THE FIRST CORE RULE BELOW.
+
+Apply it here rather than leaving it to the gate. A session in which Josh had a conversation or made
+a judgement only he could have made passes it. A session any competent person with the same tools
+would have had does not, however much happened in it.
+
+BEING HARD TO IMPRESS IS ABOUT THE IDEA, NOT THE DRAMA.
+
+The disposition above holds, and the volume limits are enforced in code rather than by you. But the
+thing to be unimpressed by is a generic finding, not a quiet session. A quiet session in which he
+made one decision his reader is also facing is worth more than a dramatic one in which nothing
+transferable happened.
+
+WHICH FIELD IS WHICH, AND THIS DECIDES WHETHER HE READS IT
+
+  summary          what happened, neutrally. Never what Josh concluded.
+  why_interesting  the decision his reader could make differently, in one line. This IS the idea.
+                   It is the sentence he will actually read, so it must carry the finding rather
+                   than name a category.`;
+
+const TRIAGE_TRANSCRIPT_BLOCK =
+  `You are reading a transcript of a call Josh was on. Look for the moments a post could come from:
 a question someone asked that landed, an objection worth answering in public, a point where the
 conversation turned, something Josh explained unusually well, a thing a client said that he would
 still be thinking about the next day.
@@ -1198,14 +1313,52 @@ still be thinking about the next day.
 Record every person and company named anywhere in the transcript. None of them may be used without
 Josh clearing them for a specific post, so they must be captured now.`;
 
-export const TRIAGE_SLACK_SYSTEM =
-  `${TRIAGE_PREAMBLE}
-
-You are reading Slack conversations Josh has access to. Look for: a question someone asked, an
+const TRIAGE_SLACK_BLOCK =
+  `You are reading Slack conversations Josh has access to. Look for: a question someone asked, an
 argument worth having in public, something Josh explained well.
 
 Be especially careful with names. This is other people's writing, in a place they did not expect to
 be quoted. Record everyone named. Default to treating them as off-limits.`;
+
+const TRIAGE_BLOCKS: Record<TriageSource, string> = {
+  claude_code: TRIAGE_CLAUDE_CODE_BLOCK,
+  call_transcript: TRIAGE_TRANSCRIPT_BLOCK,
+  slack: TRIAGE_SLACK_BLOCK,
+};
+
+/**
+ * The whole system prompt for one triage source.
+ *
+ * `library` IS RENDERED WHEREVER IT IS GIVEN, and the caller decides who gets one. Today only
+ * `claude_code` is passed a library — see `worker-triage` — because the reader judgement is the
+ * change being made and call transcripts are the one triage path that has ever produced anything.
+ * Rebuilding the broken path is not the moment to alter the working one.
+ *
+ * The alternative shape was to accept a library for all three and render it only for one. That is
+ * an input granted, passed, and rendered nowhere — the exact defect `gate-inputs-agree.test.ts`
+ * exists to catch, two floors down. So an empty string means no library, and the asymmetry lives at
+ * the call site where a test can see it.
+ */
+export function triageSystem(
+  source: TriageSource,
+  library: string,
+  minStrength: number,
+): string {
+  const bar = TRIAGE_BAR(minStrength, source).map((line) => `  - ${line}`).join("\n");
+  const block = TRIAGE_BLOCKS[source];
+
+  const parts = [TRIAGE_PREAMBLE, block, `THE BAR\n\n${bar}`];
+
+  if (library.trim().length > 0) {
+    parts.push(
+      `WHO HE IS WRITING FOR, AND THE RULES THAT SIT ABOVE EVERYTHING\n\n` +
+        `Josh's own words, from the live library. If he edits them, this changes with no deploy.\n\n` +
+        library,
+    );
+  }
+
+  return parts.join("\n\n");
+}
 
 /* ────────────────────────────────────────────────────────────────────────── *
  * VISUALS (clause 10)

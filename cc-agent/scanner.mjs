@@ -33,15 +33,31 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { pickBar, saveState, scan } from "./index.mjs";
+/*
+ * The constants come from index.mjs, which is the only other file that may exist here.
+ *
+ * `embed-scanner.mjs` embeds exactly two files and `setup_session_tracking` downloads exactly two,
+ * so a third would 404 and break a scheduled laptop with no server-side trace. They were duplicated
+ * in both files; two copies of CALIBRATION_DAYS is two answers the day one of them changes.
+ */
+import {
+  CALIBRATION_DAYS,
+  CONFIG,
+  EVERY_HOURS,
+  HOME,
+  pickBar,
+  READ_PER_WEEK,
+  saveState,
+  scan,
+  SELECTOR_VERSION,
+} from "./index.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HOME = path.join(os.homedir(), ".claude", "content-system");
-const CONFIG = path.join(HOME, "config.json");
 const LOG = path.join(HOME, "scan.log");
 const TASK = "ThoughtPilotSessionScan";
-const EVERY_HOURS = 2;
-const CALIBRATION_DAYS = 30;
+
+/** The most sessions one calibration pass reads. See the note on scan()'s maxFiles. */
+const CALIBRATION_MAX_FILES = 400;
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -75,15 +91,42 @@ function log(line) {
 /* ── Calibration ──────────────────────────────────────────────────────────── */
 
 async function calibrate(config) {
-  log(`calibrating: scoring every session from the last ${CALIBRATION_DAYS} days`);
-  const result = await scan({ lookbackDays: CALIBRATION_DAYS, ignoreSeen: true, bar: Infinity });
-  const choice = pickBar(result.allScores, { spanDays: CALIBRATION_DAYS });
+  log(`calibrating: scoring the last ${CALIBRATION_DAYS} days, up to ${CALIBRATION_MAX_FILES} sessions`);
+  /*
+   * `bar: Infinity` IS LOAD-BEARING, not a tidy way of saying "score everything".
+   *
+   * It is the only thing stopping a calibration pass from sending. It works because `substance`
+   * ends on `interesting: score >= bar`, so nothing is ever interesting here and `digests` comes
+   * back empty. A selector that decided `interesting` before comparing to `bar` would turn this
+   * weekly unattended 30-day pass into a 30-day send run.
+   */
+  const result = await scan({
+    lookbackDays: CALIBRATION_DAYS,
+    ignoreSeen: true,
+    bar: Infinity,
+    maxFiles: CALIBRATION_MAX_FILES,
+  });
+  /*
+   * `perWeek: READ_PER_WEEK` PASSED EXPLICITLY, rather than changing pickBar's default.
+   *
+   * The default stays 2 because `scanner.test.mjs` pins it — 28 days at 2 a week is the 8 passing
+   * sessions that test asserts. And the number belongs here anyway: it is a MODEL-READ budget, and
+   * the old 2 a week was a candidate budget pretending to be one, which is exactly why the laptop
+   * ended up being the real judge of what was interesting.
+   */
+  const choice = pickBar(result.allScores, {
+    spanDays: CALIBRATION_DAYS,
+    perWeek: READ_PER_WEEK,
+  });
   config.bar = choice.bar;
   config.calibration = {
     at: new Date().toISOString(),
     calibrated: choice.calibrated,
+    selector: SELECTOR_VERSION,
+    per_week: READ_PER_WEEK,
     sessions_scored: result.allScores.length,
-    reflective: choice.sample,
+    scanned_of_available: result.scanned_of_available,
+    above_floor: choice.sample,
     why: choice.why,
   };
   writeConfig(config);
@@ -114,10 +157,20 @@ async function run({ dryRun = false } = {}) {
   if (!config?.url || !config?.token) {
     throw new Error(`Not installed: ${CONFIG} is missing. Run --install first.`);
   }
-  // Recalibrated weekly, and whenever the bar was never measured. A machine that had no reflective
-  // session on install day should not keep the default forever.
+  /*
+   * Recalibrated weekly, whenever the bar was never measured, AND whenever the selector changed.
+   *
+   * The third condition is new and it matters on the day of a deploy: a machine still on the
+   * schedule would otherwise carry a bar from the old scoring for up to seven days, and 2.1 on the
+   * old scale passes literally every session on this one. The scale changing under a stored number
+   * is not something a date can notice.
+   */
   const calibratedAt = Date.parse(config.calibration?.at ?? "");
-  if (typeof config.bar !== "number" || !(Date.now() - calibratedAt < 7 * 86_400_000)) {
+  if (
+    typeof config.bar !== "number" ||
+    config.calibration?.selector !== SELECTOR_VERSION ||
+    !(Date.now() - calibratedAt < 7 * 86_400_000)
+  ) {
     config = await calibrate(config);
   }
 
@@ -131,8 +184,16 @@ async function run({ dryRun = false } = {}) {
     passed: result.digests.length,
     set_aside: result.skipped + result.overflow,
     held_back_by_cap: result.overflow,
-    bar: config.bar,
+    // The three reasons a run can be quiet, which used to share one counter called `skipped`.
+    below_floor: result.below_floor,
+    below_bar: result.below_bar,
+    unreadable: result.unreadable,
+    still_open: result.still_open,
+    // `result.bar` rather than `config.bar`: they agree only by construction, and reporting the
+    // one the scan actually used is the point of reporting it at all.
+    bar: result.bar,
     calibrated: config.calibration?.calibrated ?? false,
+    selector: SELECTOR_VERSION,
     highest_score: scores.length ? Math.max(...scores) : null,
   };
 

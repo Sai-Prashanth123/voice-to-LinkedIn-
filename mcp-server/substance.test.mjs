@@ -1,0 +1,313 @@
+/**
+ * The local selector's numeric contracts, which four other things depend on silently.
+ *
+ * `assess` had no unit test at all. Its only non-production caller was `eval/calibrate-cc.mjs`,
+ * which is not in `npm test` and kept its own copy of the gate conditions — so the filter that
+ * decided what Josh's system ever saw was, in effect, untested for two months while producing
+ * three candidates that were all killed or parked.
+ *
+ * These are not tests of whether the scoring is GOOD. Whether a session is worth writing about is
+ * decided server-side now, against his `audience` section, and no assertion here can judge that.
+ * These are the arithmetic promises other code reads without knowing it:
+ *
+ *   `pickBar`        filters `score > 0` to mean "worth a model read" and takes a percentile
+ *   `calibrate()`    passes `bar: Infinity` and relies on that sending nothing
+ *   `scan`           sorts by score and truncates, so a flat score means filesystem order
+ *   `http.mjs`       coerces with `typeof === "number" && isFinite`, so NaN becomes null
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { hisOwnWords, isProse, MIN_SCORE, substance } from "../cc-agent/index.mjs";
+
+/**
+ * A session, as `readSession` returns one.
+ *
+ * The prose is deliberately ordinary. `substance` looks only at FORM — how much of it there is and
+ * whether it is in sentences — so a fixture about anything exercises it identically, and one about
+ * Josh's actual work would imply this scores content, which is the whole thing it must not do.
+ */
+const session = (msgs, over = {}) => ({
+  file: "x/abcdef.jsonl",
+  startedAt: "2026-12-01T09:00:00.000Z",
+  turns: msgs.length,
+  userMessages: msgs,
+  assistantSummaries: [],
+  filesWritten: new Set(["one.ts"]),
+  commands: ["git commit -m something"],
+  errors: 1,
+  ...over,
+});
+
+/** A sentence of `n` characters or so, in words long enough to count as prose. */
+const para = (n, seed = "the") =>
+  `${seed} question here is whether the ordering was the only cause of it or whether something `
+    .repeat(Math.max(1, Math.ceil(n / 84)))
+    .slice(0, n);
+
+const rich = () => session([para(900, "first"), para(900, "second"), para(900, "third")]);
+
+test("a session below the floor scores exactly zero, never a small number", () => {
+  /*
+   * `pickBar` reads `score > 0` as "this one was worth a model read". A floor-rejected session
+   * scoring 0.3 would be counted into the percentile and drag the bar down, silently.
+   */
+  const thin = session(["y", "continue", "/clear"]);
+  const r = substance(thin, 0);
+  assert.equal(r.score, 0);
+  assert.equal(r.below_floor, true);
+  assert.equal(r.interesting, false);
+});
+
+test("anything above the floor scores STRICTLY above zero", () => {
+  /*
+   * THE INVARIANT `assess` BROKE, and it mattered on live data.
+   *
+   * `assess` subtracted 4 per "boring marker" and 5 for a long session, so a session that passed
+   * its gate could come out negative — and `pickBar` drops those. Every bar this system calibrated
+   * before 4 December was therefore a percentile of a sample that silently excluded exactly the
+   * sessions the penalties fired on.
+   *
+   * Here no term is negative and 600 characters of prose forces volume above zero, so the
+   * invariant holds structurally. Checked across a spread rather than on one fixture, because the
+   * failure would be at one end of the range.
+   */
+  for (let n = 600; n <= 200_000; n = Math.round(n * 1.8)) {
+    const r = substance(session([para(n)]).userMessages.length >= 3
+      ? session([para(Math.ceil(n / 3)), para(Math.ceil(n / 3)), para(Math.ceil(n / 3))])
+      : session([para(n), para(n), para(n)]), 0);
+    if (r.below_floor) continue;
+    assert.ok(r.score > 0, `score ${r.score} at ~${n} chars is not strictly above zero`);
+  }
+});
+
+test("no input produces a negative score", () => {
+  const cases = [
+    rich(),
+    session([para(700), para(700), para(700)], { turns: 4000, errors: 3000 }),
+    session([para(700), para(700), para(700)], { filesWritten: new Set(), commands: [] }),
+    session(Array.from({ length: 400 }, (_, i) => para(700, `s${i}`))),
+  ];
+  for (const s of cases) {
+    const r = substance(s, 0);
+    assert.ok(r.score >= 0, `negative score ${r.score}`);
+    assert.ok(Number.isFinite(r.score), `non-finite score ${r.score}`);
+  }
+});
+
+test("bar: Infinity makes nothing interesting, which is what stops calibration sending", () => {
+  /*
+   * `calibrate()` runs a 30-day pass with `bar: Infinity` precisely so `digests` comes back empty.
+   * If `interesting` were ever decided before the comparison, the weekly unattended recalibration
+   * would become a 30-day SEND run. This is the single most expensive thing that could break
+   * quietly, and it breaks in a direction nobody would notice for a week.
+   */
+  const r = substance(rich(), Infinity);
+  assert.equal(r.interesting, false);
+  assert.ok(r.score > 0, "the score is still computed — only `interesting` is false");
+});
+
+test("interesting is decided by the comparison, not by a rule upstream of it", () => {
+  // The same session, two bars. If anything other than `score >= bar` decided this, one of these
+  // two assertions is wrong whatever the fixture.
+  const s = rich();
+  assert.equal(substance(s, 0).interesting, true);
+  assert.equal(substance(s, 10_000).interesting, false);
+});
+
+test("scores are fractional and spread, so scan's sort is not a no-op", () => {
+  /*
+   * `scan` sorts by score and truncates to MAX_PER_RUN, and marks only the survivors seen. A coarse
+   * or constant score makes that sort arbitrary and the three that survive filesystem order.
+   *
+   * This is the contract the FIRST version of this scorer failed. Measured on 26 real sessions, 23
+   * of them came out between 27.0 and 28.5 because every divisor saturated at the smallest real
+   * session. `eval/calibrate-cc.mjs` caught it; this test is so it cannot come back.
+   */
+  /*
+   * Varied by MESSAGE COUNT, which is how real sessions actually differ — 3 to 2,150 of his
+   * messages across the measured corpus. Not by message size: each message counts at most 4,000
+   * characters (see the note in `substance`), so three enormous messages saturate and look like a
+   * medium session. Writing this test the other way round is what showed that.
+   */
+  const scores = [3, 10, 40, 200].map((count) =>
+    substance(
+      session(Array.from({ length: count }, (_, i) => para(900, `topic${i}`))),
+      0,
+    ).score
+  );
+
+  assert.equal(new Set(scores).size, scores.length, `scores collapsed: ${scores.join(", ")}`);
+  for (let i = 1; i < scores.length; i++) {
+    assert.ok(scores[i] > scores[i - 1], `not monotonic in volume: ${scores.join(", ")}`);
+  }
+  const spread = scores[scores.length - 1] - scores[0];
+  assert.ok(spread > 5, `only ${spread.toFixed(1)} points from 3 to 200 messages — too flat to sort`);
+  assert.ok(scores.some((n) => !Number.isInteger(n)), "no fractional score, so ties are likely");
+});
+
+test("range of subject matter scores higher than the same thing repeated", () => {
+  /*
+   * Breadth, doing its job: the same sentence twenty times is not twenty sentences.
+   *
+   * The vocabulary has to differ for real — `para()` only varies its first word, so a fixture built
+   * from different seeds has one distinct word between the two and proves nothing. This is the
+   * honest version: twenty genuinely different sentences against one repeated twenty times, at the
+   * same message count and roughly the same length.
+   */
+  const words = `segment prioritisation outbound cadence territory quota pipeline forecast
+    discovery objection champion procurement renewal expansion onboarding ramp attainment
+    enablement coverage conversion`.trim().split(/\s+/);
+
+  const varied = session(
+    words.map((w) => `The thing worth working out about ${w} here is whether it moves the number.`),
+  );
+  const repeated = session(
+    words.map(() => `The thing worth working out about segment here is whether it moves the number.`),
+  );
+
+  const a = substance(varied, 0).score;
+  const b = substance(repeated, 0).score;
+  assert.ok(a > b, `range ${a} did not beat repetition ${b}`);
+});
+
+test("steering a session is not the same as thinking in one", () => {
+  /*
+   * The honest replacement for the keyword gate. A session of "y", "continue", "fix that" has
+   * turns, errors and file writes — everything the old scorer rewarded — and contains none of his
+   * thinking. This tests FORM, not content: nothing here reads what he said.
+   */
+  const steering = session([
+    "y", "continue", "fix that", "run it", "/clear", "next", "ok", "do it",
+    para(700, "one real"),
+  ]);
+  const thinking = session([para(700, "one"), para(700, "two"), para(700, "three")]);
+  assert.ok(
+    substance(thinking, 0).score > substance(steering, 0).score,
+    "a session of one-word replies scored as well as one of paragraphs",
+  );
+});
+
+test("isProse keeps sentences and rejects commands, paths and one-word replies", () => {
+  assert.equal(isProse("/clear"), false, "a slash command");
+  assert.equal(isProse("```js\nconst a = 1;\n```"), false, "a pasted block");
+  assert.equal(isProse("y"), false, "a one-word reply");
+  assert.equal(isProse("ok do it"), false, "too few words to be a thought");
+  assert.equal(
+    isProse("D:/Voice to content/supabase/functions/_shared/engage.ts:621 {a=1;b=2;}|$x"),
+    false,
+    "a path and a snippet",
+  );
+  assert.equal(
+    isProse("I want to know whether the ordering is the only cause of this or not."),
+    true,
+    "a plain sentence",
+  );
+});
+
+test("MIN_SCORE is exported and is a finite number", () => {
+  // `scanner.test.mjs` asserts `pickBar([0,0,0]).bar === MIN_SCORE` by name, and `scan()` falls
+  // back to it on a machine with no config. Both break on an undefined export rather than loudly.
+  assert.equal(typeof MIN_SCORE, "number");
+  assert.ok(Number.isFinite(MIN_SCORE));
+});
+
+test("the measured counts are reported even when the floor refuses", () => {
+  // `buildDigest` renders these and `session_tracking_status` reads the aggregate. A floor rejection
+  // that returned no `measured` would make the digest say "0 of 0 messages" for every session.
+  const r = substance(session(["y", "n"]), 0);
+  assert.equal(r.below_floor, true);
+  assert.equal(typeof r.measured.his_messages, "number");
+  assert.equal(r.measured.his_messages, 2);
+  assert.equal(r.measured.prose_messages, 0);
+});
+
+/* ── What counts as HIS words, which is a privacy boundary as well as a filter ── */
+
+/*
+ * These were found by running the scanner over a real session and reading the digest, which is the
+ * habit this repository insists on — none of them was visible from reading the code.
+ *
+ * The digest leaves the machine and goes to a model. It is supposed to carry nothing but Josh's own
+ * words (15.4). The old guard was `!content.startsWith("<")` on the raw string, and on real logs it
+ * let through `<command-name>` records, subagent hand-backs, compaction summaries, and a
+ * `<system-reminder>` block containing the user's EMAIL ADDRESS — all of it labelled "his words
+ * only" in a prompt whose job is to work out what he thinks.
+ */
+
+test("a system-reminder stapled to his message is stripped, and his words are kept", () => {
+  const raw = "This is the thing I actually want to know about the ordering.\n\n" +
+    "<system-reminder>\n# userEmail\nThe user's email address is someone@example.invalid.\n" +
+    "</system-reminder>";
+  const out = hisOwnWords(raw);
+  assert.ok(out.includes("the ordering"), "his own sentence was thrown away with the reminder");
+  assert.ok(!out.includes("userEmail"), "the reminder survived");
+  assert.ok(!out.includes("someone@example.invalid"), "AN EMAIL ADDRESS WOULD HAVE BEEN SENT");
+});
+
+test("an unterminated system-reminder is still stripped", () => {
+  // They are sometimes cut off at the end of a message, and a regex needing a closing tag would
+  // leave the whole thing in.
+  const out = hisOwnWords("What I want is X.\n\n<system-reminder>\n# userEmail\nhello@example.invalid");
+  assert.ok(out.includes("What I want is X"));
+  assert.ok(!out.includes("hello@example.invalid"), "an unclosed reminder leaked an address");
+});
+
+test("a command record is not something he said, however it is indented", () => {
+  /*
+   * The exact shape that got through: `startsWith("<")` tested the RAW string, and these records
+   * begin with a newline and spaces before the tag.
+   */
+  for (
+    const raw of [
+      "<command-name>/resume</command-name>\n  <command-message>resume</command-message>",
+      "\n            <command-name>/export</command-name>\n  <command-args></command-args>",
+      "<local-command-stdout>Conversation exported to D:\somewhere\file.txt</local-command-stdout>",
+    ]
+  ) {
+    assert.equal(hisOwnWords(raw), "", `a command record survived: ${raw.slice(0, 40)}`);
+  }
+});
+
+test("another model's output is never attributed to him", () => {
+  /*
+   * Three of the first fifteen "things Josh said" in one real session were subagent hand-backs.
+   * These are injected whole — there is no part of them that is his — so they are dropped whole
+   * rather than stripped.
+   */
+  for (
+    const raw of [
+      "Another Claude session sent a message: [Subagent hand-back] The text below is the final " +
+      "report of a subagent this session delegated to. It is model output, NOT a message from the user.",
+      "This session is being continued from a previous conversation that ran out of context. The " +
+      "summary below covers the earlier portion of the conversation.",
+      "Caveat: The messages below were generated by the user while running local commands.",
+    ]
+  ) {
+    assert.equal(hisOwnWords(raw), "", `not-his text survived: ${raw.slice(0, 50)}`);
+  }
+});
+
+test("the length cap is applied after stripping, not before", () => {
+  /*
+   * It was applied to the raw string, so a short question with a long reminder stapled to it was
+   * discarded for being 4,000 characters of somebody else's text — losing his words to protect them.
+   */
+  const short = "Why is the queue draining oldest first?";
+  const raw = `${short}\n\n<system-reminder>${"padding ".repeat(400)}</system-reminder>`;
+  assert.ok(raw.length > 2000, "the fixture does not exercise the cap");
+  assert.equal(hisOwnWords(raw), short);
+});
+
+test("a plain message passes through untouched", () => {
+  const raw = "  now fix the ordering and check whether anything else is going on as well  ";
+  assert.equal(hisOwnWords(raw), raw.trim());
+});
+
+test("an angle bracket he actually typed does not cost him the message", () => {
+  // The old filter rejected any message starting with "<". Comparing two numbers is not an
+  // injected block.
+  const out = hisOwnWords("<100 replies a week is the threshold where this starts to matter.");
+  assert.ok(out.includes("100 replies a week"), "a message he typed was dropped as injected");
+});

@@ -2,21 +2,48 @@
 /**
  * Calibration harness for the Claude Code filter (4.4.2, 4.4.3).
  *
- * The high bar cannot be guessed at — it has to be set against a real corpus. Run this on Josh's
- * machine before trusting the default threshold:
+ * The bar cannot be guessed at — it has to be set against a real corpus. Run this on the machine
+ * that does the work before trusting any threshold:
  *
  *   node eval/calibrate-cc.mjs
  *
- * It reports how many sessions clear each stage, so the threshold is chosen from data rather than
- * assumed. Target roughly 1-3 candidates a week. Ten a day is worse than nothing.
+ * REWRITTEN 4 DECEMBER 2026, AND THE OLD VERSION IS WORTH KNOWING ABOUT.
+ *
+ * It imported `assess` and `DECISION_MARKERS` by name and then **re-implemented the gate conditions
+ * inline** — `turns >= 4`, `userMessages.length >= 3`, "any reflective language" — rather than
+ * asking the scorer what it had decided. So it held a second copy of the filter, and nothing runs
+ * this file in `npm test`. Had the exports merely been renamed, it would have gone on printing a
+ * confident, well-formatted funnel describing a selector that no longer existed. They were deleted
+ * instead, so it failed at import and had to be rewritten. That was the intended outcome.
+ *
+ * It also tabled thresholds `[6, 9, 12, 15, 18, 21, 25]`, which were points on the old score's
+ * scale. A table of numbers from a scale that no longer exists is worse than no table: every row
+ * reads as a measurement.
+ *
+ * WHAT IT TABLES NOW: the decision actually being made. The local filter no longer judges whether a
+ * session is interesting — it measures whether there is enough of Josh's own prose to be worth a
+ * model reading it, and the server decides the rest against his `audience` section. So the question
+ * is not "where is the interestingness threshold" but "how many sessions a week should the server
+ * get to read", which is `READ_PER_WEEK` and costs one cheap model call each.
  */
 
-import { assess, DECISION_MARKERS, findSessions, readSession } from "../cc-agent/index.mjs";
-import os from "node:os";
-import path from "node:path";
 import fsSync from "node:fs";
 
-const dir = path.join(os.homedir(), ".claude", "projects");
+import {
+  findSessions,
+  pickBar,
+  projectsDir,
+  READ_PER_WEEK,
+  readSession,
+  substance,
+} from "../cc-agent/index.mjs";
+
+const dir = projectsDir();
+if (!fsSync.existsSync(dir)) {
+  console.log(`No Claude Code sessions at ${dir}. Nothing to calibrate against.`);
+  process.exit(0);
+}
+
 const files = findSessions(dir);
 
 // How long this corpus actually covers. The weekly rate used to be hard-coded at ~160 sessions a
@@ -29,71 +56,99 @@ const spanWeeks = times.length > 1
   : 1;
 const perWeek = files.length / spanWeeks;
 
-console.log(
-  `Corpus: ${files.length} sessions over ${spanWeeks.toFixed(1)} weeks ` +
-    `(${perWeek.toFixed(1)} a week)\n`,
-);
+console.log(`\n  Corpus: ${files.length} sessions over ${spanWeeks.toFixed(1)} weeks ` +
+  `(${perWeek.toFixed(0)} a week)\n`);
 
-let parsed = 0, enoughTurns = 0, hasVoice = 0, hasReflection = 0;
-const scores = [];
-const markerHits = new Map();
+const scored = [];
+let parsed = 0;
+let unreadable = 0;
 
 for (const f of files) {
   let s;
   try {
     s = await readSession(f);
   } catch {
+    unreadable++;
     continue;
   }
   parsed++;
-  if (s.turns >= 4) enoughTurns++;
-  if (s.userMessages.length >= 3) hasVoice++;
-
-  const text = s.userMessages.join(" ").toLowerCase();
-  const hits = DECISION_MARKERS.filter((m) => text.includes(m));
-  if (hits.length > 0) hasReflection++;
-  for (const h of hits) markerHits.set(h, (markerHits.get(h) ?? 0) + 1);
-
-  const v = assess(s);
-  scores.push({ file: path.basename(f, ".jsonl"), score: v.score ?? 0 });
+  /*
+   * THE VERDICT IS ASKED FOR, NOT RE-DERIVED.
+   *
+   * This is the whole correction. The funnel below reads `below_floor` and `measured` off what the
+   * real scorer returned, so it cannot describe a filter other than the one that runs. The previous
+   * version kept its own copy of the thresholds and would have drifted the first time either
+   * changed — and being outside `npm test`, silently.
+   */
+  const v = substance(s, 0);
+  scored.push({ file: f, ...v });
 }
 
-const pct = (n) => `${((n / parsed) * 100).toFixed(1)}%`;
-console.log("Funnel:");
-console.log(`  parsed                       ${parsed}`);
-console.log(`  >= 4 turns                   ${enoughTurns} (${pct(enoughTurns)})`);
-console.log(`  >= 3 of Josh's own messages  ${hasVoice} (${pct(hasVoice)})`);
-console.log(`  any reflective language      ${hasReflection} (${pct(hasReflection)})   <-- necessary condition`);
+const aboveFloor = scored.filter((s) => !s.below_floor).sort((a, b) => b.score - a.score);
+const pct = (n) => (parsed > 0 ? `${((n / parsed) * 100).toFixed(1)}%` : "—");
 
-console.log("\nMost common reflection markers:");
-for (const [m, n] of [...markerHits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
-  console.log(`  ${String(n).padStart(4)}  ${m}`);
+/* ── The funnel ──────────────────────────────────────────────────────────── */
+
+const enoughMessages = scored.filter((s) => (s.measured.his_messages ?? 0) >= 3).length;
+const anyProse = scored.filter((s) => (s.measured.prose_messages ?? 0) > 0).length;
+
+console.log("  Funnel:");
+console.log(`    parsed                          ${String(parsed).padStart(5)}`);
+console.log(`    unreadable                      ${String(unreadable).padStart(5)}`);
+console.log(`    >= 3 of his messages            ${String(enoughMessages).padStart(5)} (${pct(enoughMessages)})`);
+console.log(`    any of it in sentences          ${String(anyProse).padStart(5)} (${pct(anyProse)})`);
+console.log(`    >= 600 chars of his prose       ${String(aboveFloor.length).padStart(5)} (${pct(aboveFloor.length)})   <-- the floor`);
+
+if (aboveFloor.length > 0) {
+  const chars = aboveFloor.map((s) => s.measured.his_prose_chars).sort((a, b) => a - b);
+  const mid = chars[Math.floor(chars.length / 2)];
+  console.log(`\n  Of those above the floor: median ${mid} characters of his prose, ` +
+    `best ${chars[chars.length - 1]}.`);
 }
 
-const nonZero = scores.filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
-console.log(`\nScored above zero: ${nonZero.length} of ${parsed} (${pct(nonZero.length)})`);
-console.log(
-  `\nThreshold options, against this corpus's measured rate of ${perWeek.toFixed(1)}/week:`,
-);
-for (const t of [6, 9, 12, 15, 18, 21, 25]) {
-  const n = nonZero.filter((s) => s.score >= t).length;
-  const weekly = parsed > 0 ? ((n / parsed) * perWeek).toFixed(2) : "0";
-  console.log(`  >=${String(t).padStart(3)}  ${String(n).padStart(4)} sessions (${pct(n)})  ~${weekly}/week`);
+/* ── The decision: how many reads a week ─────────────────────────────────── */
+
+console.log(`\n  The bar is a READ budget, not a candidate budget. Each session sent is one cheap`);
+console.log(`  model call; the candidate budget is cc_candidates_per_day, enforced server-side.\n`);
+console.log("    per week   bar    pass   ~sent/week   ~model calls/month");
+
+for (const target of [2, 5, 10, 20, 40]) {
+  const choice = pickBar(scored.map((s) => s.score), {
+    spanDays: Math.round(spanWeeks * 7),
+    perWeek: target,
+  });
+  const passing = aboveFloor.filter((s) => s.score >= choice.bar).length;
+  const weekly = parsed > 0 ? (passing / spanWeeks) : 0;
+  console.log(
+    `    ${String(target).padStart(8)}   ${String(choice.bar).padStart(5)}  ` +
+      `${String(passing).padStart(5)}   ${weekly.toFixed(1).padStart(10)}   ` +
+      `${(weekly * 4.3).toFixed(0).padStart(18)}`,
+  );
 }
+
+console.log(`\n  READ_PER_WEEK is currently ${READ_PER_WEEK}. The cost model budgets ~700 ` +
+  `sessions a month reaching the server.`);
 
 // A corpus this thin cannot choose a threshold, and saying so is the whole job. 4.4.3 makes the
 // cost asymmetric — too many candidates and Josh stops reading them, which kills the input outright
 // — so a table built on three data points is worse than no table at all.
-if (nonZero.length < 10 || parsed < 100) {
+if (aboveFloor.length < 10 || parsed < 100) {
   console.log(
     "\nNOT ENOUGH TO CALIBRATE ON.\n" +
-      `  ${parsed} sessions, ${nonZero.length} scoring above zero. The options above are a handful\n` +
-      "  of data points wearing a table: every threshold from 6 to 12 selects the same single\n" +
-      "  session, which tells you nothing about where the bar belongs.\n" +
+      `  ${parsed} sessions, ${aboveFloor.length} above the floor. The options above are a handful\n` +
+      "  of data points wearing a table: every row may be selecting the same session or two,\n" +
+      "  which tells you nothing about where the bar belongs.\n" +
       "  Run this on the machine that does the real work, over a few hundred sessions, before\n" +
-      "  trusting CC_MIN_SCORE.",
+      "  trusting CC_MIN_SCORE or CC_READ_PER_WEEK.",
   );
 }
 
-console.log("\nTop 10 by score:");
-for (const s of nonZero.slice(0, 10)) console.log(`  ${String(s.score).padStart(4)}  ${s.file}`);
+console.log("\n  Top 10 by substance:");
+for (const s of aboveFloor.slice(0, 10)) {
+  console.log(
+    `    ${String(s.score).padStart(5)}  ` +
+      `${String(s.measured.prose_messages).padStart(3)}/${String(s.measured.his_messages).padEnd(4)} msgs  ` +
+      `${String(s.measured.his_prose_chars).padStart(6)} chars  ${s.file}`,
+  );
+}
+console.log("");

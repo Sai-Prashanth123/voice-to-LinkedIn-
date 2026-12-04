@@ -20,7 +20,13 @@
  * the transcript is only the evidence behind that rule.
  */
 
-export type LibraryViewName = "drafting" | "gating" | "interview" | "visual" | "commenting";
+export type LibraryViewName =
+  | "drafting"
+  | "gating"
+  | "interview"
+  | "visual"
+  | "commenting"
+  | "triage";
 
 /** What the drafter needs to write. */
 export const DRAFTING_SECTIONS = [
@@ -133,12 +139,56 @@ export const COMMENTING_SECTIONS = [
   "gate_rules",
 ] as const;
 
+/**
+ * What the session judge needs to decide whether Josh's reader would care.
+ *
+ * ADDED 4 DECEMBER 2026, AND IT IS THE WHOLE OF THE FIX.
+ *
+ * The triage prompt was the one judge in this system that loaded NO library section. It asked
+ * whether a working session was unusual, in four bullets of our words, and it produced three
+ * candidates in two months — all killed or parked. Meanwhile the `audience` section, in Josh's own
+ * words, said in terms that his reader does not want narration of the work, does not want the
+ * mechanics of a build, and wants findings rather than method. A working session is almost entirely
+ * those three things, so the selector was optimising for the one category his library forbids.
+ *
+ * Routing it through here rather than copying the text into the prompt is the point: `audience` is
+ * his to edit with `add_library_rule`, and the next judgement is made against the edit with no
+ * deploy. It is the only steering wheel he has on this feature.
+ *
+ * WHY `core_rules` AS WELL
+ *
+ * R1 — "could anyone else have written this?" — is what a draft off this candidate will be judged
+ * against later, and it is the best available account of three-for-three. Selecting against the
+ * same test the gate will apply stops the scanner handing him ideas that are structurally doomed.
+ * It is `immutable`, so it cannot drift.
+ *
+ * AND WHY EVERYTHING ELSE IS WITHHELD, which is the half a future reader will want to change
+ *
+ * `pillars` — topic fit is decided at selection, where `scoreCandidates` balances across them. A
+ * triage judge handed pillars starts refusing real moments for being off-theme, and a moment never
+ * surfaced is invisible, where a moment he will not write is one cheap kill.
+ *
+ * `voice_guide`, `hooks`, `formatting`, `banned_phrases` — this judge writes nothing. Every writing
+ * rule it reads is a rule it will begin applying to a SESSION, and refusing a session because a
+ * post about it would need a better opening line is nonsense. Same reason the gate is denied
+ * measurements it would start tuning against.
+ *
+ * `gate_rules` — the never-name-a-client rule has a mechanism on this path: `applyCandidates`
+ * records every name with `cleared: false` and the database enforces it. The commenting view needed
+ * `gate_rules` because nothing judges a comment. Something judges this.
+ *
+ * `reference_posts`, `reference_writer_reads`, `voice_transcript` — the reasons the gate is denied
+ * them hold here too, and `library-spans.test.ts` already asserts the second across every view.
+ */
+export const TRIAGE_SECTIONS = ["core_rules", "audience"] as const;
+
 export const VIEWS: Record<LibraryViewName, readonly string[]> = {
   drafting: DRAFTING_SECTIONS,
   gating: GATING_SECTIONS,
   interview: INTERVIEW_SECTIONS,
   visual: VISUAL_SECTIONS,
   commenting: COMMENTING_SECTIONS,
+  triage: TRIAGE_SECTIONS,
 };
 
 /**

@@ -15,6 +15,31 @@
 
 import { z } from "zod";
 
+// The constants come from the scanner itself, so these descriptions cannot drift from what it does.
+import {
+  CALIBRATION_DAYS,
+  EVERY_HOURS,
+  READ_PER_WEEK,
+} from "../../cc-agent/index.mjs";
+
+/**
+ * One setting, by key, or `null` when it cannot be read.
+ *
+ * NULL RATHER THAN A FALLBACK NUMBER, deliberately. This is used to tell Josh what the daily cap
+ * is, and the whole reason it stopped being the literal `3` is that a stated number which might be
+ * wrong is worse than no number. A caller with no database gets a sentence without a figure in it,
+ * not a figure from memory.
+ */
+async function setting(db, key) {
+  if (!db?.select) return null;
+  try {
+    const [row] = await db.select("settings", { select: "value", key: `eq.${key}`, limit: 1 });
+    return row?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const PLACEHOLDER = "<YOUR_MCP_WRITE_TOKEN>";
 
 function commandsFor(platform, endpoint, token) {
@@ -61,6 +86,11 @@ export const trackingTools = [
         (process.env.CONTENT_SYSTEM_MCP_URL ?? `${String(context.url ?? "").replace(/\/+$/, "")}/functions/v1/mcp`);
       const token = context.token ?? process.env.MCP_WRITE_TOKEN ?? PLACEHOLDER;
 
+      // The live cap rather than the number 3: it is a setting, and a tool that states a setting
+      // from memory is a second copy of it. `null` when it cannot be read, and the sentence below
+      // then carries no figure rather than a remembered one.
+      const dailyCap = await setting(context.db, "cc_candidates_per_day");
+
       const platforms = args.platform ? [args.platform] : ["windows", "mac", "linux"];
       const commands = Object.fromEntries(
         platforms.map((p) => [p, commandsFor(p, endpoint, token)]),
@@ -70,14 +100,25 @@ export const trackingTools = [
         shell: { windows: "PowerShell", mac: "zsh / bash", linux: "bash" },
         commands,
         token_filled_in: token !== PLACEHOLDER,
+        /*
+         * DERIVED, not written down. These three sentences said "about 2 a week", "the last 30
+         * days" and "3 new ideas a day" as prose, so they described the old selector to whoever
+         * installed the new one — three statements that could be wrong and nothing to make them
+         * right. They now come from the constants and the live setting.
+         */
         what_it_does: [
           "Downloads scanner.mjs and index.mjs into ~/.claude/content-system/.",
-          "Scores the last 30 days of sessions to choose this machine's bar (about 2 a week pass).",
-          "Schedules itself every 2 hours (Task Scheduler on Windows, launchd on Mac, cron on Linux).",
+          `Scores the last ${CALIBRATION_DAYS} days of sessions to choose this machine's bar ` +
+          `(about ${READ_PER_WEEK} a week are sent for the server to read).`,
+          `Schedules itself every ${EVERY_HOURS} hours (Task Scheduler on Windows, launchd on ` +
+          `Mac, cron on Linux).`,
           "Runs once straight away, so session_tracking_status shows the machine within a minute.",
         ],
-        privacy: "Session logs never leave the machine. Only a digest of a session that clears the " +
-          "bar is sent, and the server still applies its own filter and a limit of 3 new ideas a day.",
+        privacy: "Session logs never leave the machine. Only a digest of what Josh SAID is sent — " +
+          "no code, no tool output, no file contents. The local filter judges only whether there " +
+          "is enough of his own prose to be worth reading; whether his reader would care is " +
+          "decided on the server, which also caps how many new ideas a day reach him" +
+          (dailyCap == null ? "." : ` — currently ${dailyCap}.`),
         undo: "node ~/.claude/content-system/scanner.mjs --uninstall",
         note: token === PLACEHOLDER
           ? `Replace ${PLACEHOLDER} with the connector's write token before running.`
@@ -119,10 +160,24 @@ export const trackingTools = [
             sessions_read: d.sessions_changed,
             passed_bar: d.passed,
             queued: d.queued,
+            /*
+             * The three reasons a run was quiet, which arrived as one number until 4 December.
+             * `below_floor` means those sessions had too little of his own prose to be worth a
+             * model read; `below_bar` means they had enough and this machine's bar sits above
+             * them — only the second is a reason to recalibrate. `still_open` means he is in the
+             * middle of them, which is neither.
+             */
+            below_floor: d.below_floor ?? null,
+            below_bar: d.below_bar ?? null,
+            unreadable: d.unreadable ?? null,
+            still_open: d.still_open ?? null,
             error: d.error ?? null,
           },
           bar: d.bar,
           bar_calibrated: d.calibrated ?? false,
+          // Which selector set that bar. A bar from before 4 December is on a different scale and
+          // the two numbers are not comparable; `null` means an old scanner that never said.
+          selector: d.selector ?? null,
           highest_score_last_run: d.highest_score,
           runs: 0,
           sessions_read_total: 0,
@@ -143,6 +198,40 @@ export const trackingTools = [
         stale: new Date(m.last_run).getTime() < staleAfter,
       }));
 
+      /*
+       * WHAT THE SERVER JUDGE DID WITH THEM — the other half of the loop, and it did not exist.
+       *
+       * A machine could report "sent 3" and the idea bank could stay empty, and there was no way
+       * to tell whether the judge had read them and said no, or whether the daily cap was full, or
+       * whether the digests never arrived. Three different problems, one silence. `triage_judged`
+       * fires on every judged digest INCLUDING the zero-candidate ones, which is the case that
+       * could never be seen before, and it carries the local score beside the outcome — so "the
+       * laptop passed it and the prompt rejected it" is finally a readable fact.
+       */
+      const judged = await context.db.select("system_events", {
+        select: "created_at,detail",
+        kind: "in.(triage_judged,triage_capped)",
+        order: "created_at.desc",
+        limit: 60,
+      });
+
+      const reads = judged
+        .filter((e) => (e.detail ?? {}).source === "claude_code" || (e.detail ?? {}).cap != null)
+        .slice(0, 20)
+        .map((e) => {
+          const d = e.detail ?? {};
+          return d.cap != null
+            ? { at: e.created_at, capped: true, cap: d.cap }
+            : {
+              at: e.created_at,
+              session: d.source_ref ?? null,
+              local_score: d.local_score ?? null,
+              offered: d.offered ?? null,
+              surfaced: d.surfaced ?? null,
+              library_version: d.library_version ?? null,
+            };
+        });
+
       const ideas = (await context.db.select("moments", {
         select: "id,title,status,captured_at,source_ref,killed",
         source: "eq.claude_code",
@@ -153,6 +242,14 @@ export const trackingTools = [
       return {
         tracking: rows.length > 0,
         machines: rows,
+        what_the_judge_did: reads,
+        how_to_read_the_judge: reads.length === 0
+          ? "No digest has been judged yet, so nothing here says whether the prompt or the local " +
+            "filter is the constraint."
+          : "A row with a high local_score and surfaced: 0 is the PROMPT saying no, not a quiet " +
+            "machine. Rows clustered just above the bar with surfaced: 0 suggest the local bar is " +
+            "too low rather than the prompt too strict. `capped: true` means digests were not " +
+            "judged at all that run.",
         ideas_from_sessions: ideas.map((m) => ({
           name: m.title ?? null,
           status: m.status,

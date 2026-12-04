@@ -242,6 +242,22 @@ export async function handleSessionRoutes(request, options = {}) {
       session_id: d.session_id.slice(0, 200),
       digest: d.digest.slice(0, MAX_DIGEST_CHARS),
       started_at: typeof d.started_at === "string" ? d.started_at : undefined,
+      /*
+       * THE LOCAL SUBSTANCE SCORE, WHICH DIED HERE UNTIL 4 DECEMBER.
+       *
+       * `cc-agent` has always produced it and this projection has always dropped it — silently,
+       * with a 200 back to the laptop. So nobody could join what the local filter thought against
+       * what the server judge decided, which is exactly the question two months of three-for-three
+       * could not answer: was the laptop admitting junk, or was the prompt rejecting good material?
+       *
+       * `worker-triage` stores it on the job and reports it on `triage_judged`. It never reaches a
+       * prompt: a judge handed a number called "score" will use it to pick a strength.
+       *
+       * Note this is only ONE of the two ingest paths. `scan_sessions` calls cc-agent's own send(),
+       * which POSTs straight to worker-triage and never comes through here — which is why the
+       * widening that matters is in `ingestDigests`, not in this file.
+       */
+      score: typeof d.score === "number" && Number.isFinite(d.score) ? d.score : undefined,
     }));
 
   const project = (env.SUPABASE_URL ?? "").replace(/\/+$/, "");
@@ -276,8 +292,21 @@ export async function handleSessionRoutes(request, options = {}) {
     passed: digests.length,
     set_aside: num(body?.set_aside),
     held_back_by_cap: num(body?.held_back_by_cap),
+    /*
+     * The three reasons a run can be quiet, which used to arrive as one number called `set_aside`.
+     * "There was nothing with enough of him in it", "there was, and it was under this machine's
+     * bar", and "a file would not parse" are different facts, and only the second says the bar
+     * might be wrong.
+     */
+    below_floor: num(body?.below_floor),
+    below_bar: num(body?.below_bar),
+    unreadable: num(body?.unreadable),
+    still_open: num(body?.still_open),
     bar: num(body?.bar),
     calibrated: body?.calibrated === true,
+    // Which selector produced that bar. Without it, a bar from before 4 December is
+    // indistinguishable from one on the current scale, and they are not comparable.
+    selector: String(body?.selector ?? "").slice(0, 40) || null,
     highest_score: num(body?.highest_score),
     session_ids: digests.map((d) => d.session_id),
     queued,

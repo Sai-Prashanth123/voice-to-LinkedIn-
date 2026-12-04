@@ -129,3 +129,125 @@ test("write tools submit with the key from the context, not only process.env", a
     if (saved !== undefined) process.env.CONTENT_MCP_KEY = saved;
   }
 });
+
+/* ── The 4 December rebuild: what has to survive a refactor ─────────────────── */
+
+test("the score survives the wire, which it did not until 4 December", async (t) => {
+  /*
+   * A FIVE-HOP PIPELINE WHERE EVERY HOP IS A PROJECTION, and this hop dropped the field silently
+   * with a 200 back to the laptop. `cc-agent` has always produced `score`; `http.mjs` mapped each
+   * digest to `{session_id, digest, started_at}` and `worker-triage` stored `{source, source_ref,
+   * digest}`. So nobody could ask whether the local filter was admitting junk or withholding gold
+   * — the question two months of three-for-three could not answer.
+   *
+   * Driven by stubbing `fetch`, because the assertion is about what was FORWARDED, not about what
+   * came back. Reading the response would pass whether or not the field made it.
+   */
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, queued: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  const res = await handleSessionRoutes(
+    new Request("https://h/mcp/sessions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ENV.MCP_WRITE_TOKEN}` },
+      body: JSON.stringify({
+        machine: "test-machine",
+        bar: 12.5,
+        selector: "substance-1",
+        below_floor: 4,
+        below_bar: 2,
+        digests: [{
+          session_id: "sess-abc",
+          digest: "SESSION: sess-abc\nWHAT JOSH SAID (his words only):\n  - something",
+          started_at: "2026-12-01T09:00:00.000Z",
+          score: 17.4,
+        }],
+      }),
+    }),
+    { env: ENV },
+  );
+
+  assert.equal(res.status, 200, await res.text());
+
+  const toTriage = sent.find((r) => r.url.includes("worker-triage"));
+  assert.ok(toTriage, "nothing was forwarded to worker-triage");
+  const d = toTriage.body.digests[0];
+  assert.equal(d.score, 17.4, "the local score was dropped on the way through");
+  assert.equal(d.started_at, "2026-12-01T09:00:00.000Z", "started_at was dropped");
+  assert.equal(d.session_id, "sess-abc");
+});
+
+test("a non-numeric score is dropped rather than forwarded as junk", async (t) => {
+  // `worker-triage` guards with `Number.isFinite`, but a string arriving as a score would be
+  // stored as one by any future reader that trusts the field. Coerced to absent at the edge.
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, queued: 1 }), { status: 200 });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  await handleSessionRoutes(
+    new Request("https://h/mcp/sessions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ENV.MCP_WRITE_TOKEN}` },
+      body: JSON.stringify({
+        digests: [{ session_id: "s", digest: "d", score: "17.4" }],
+      }),
+    }),
+    { env: ENV },
+  );
+
+  const d = sent.find((r) => r.url.includes("worker-triage")).body.digests[0];
+  assert.equal(d.score, undefined, "a string score was forwarded as if it were a number");
+});
+
+test("calibration asks for the read budget, not pickBar's default", () => {
+  /*
+   * Read from the source rather than imported, because `scanner.mjs` runs `main()` at the top level
+   * and cannot be imported — and that is deliberate: an `import.meta.url` guard would silently do
+   * nothing on every scheduled run if `process.argv[1]` ever resolved differently under
+   * `wscript -> node`, on the one machine that matters.
+   *
+   * `pickBar`'s default stays 2 so the four pinned-number tests above keep meaning what they say.
+   * The budget belongs at the call site anyway: it is a MODEL-READ budget, and the old 2 a week was
+   * a candidate budget pretending to be one, which is exactly why the laptop ended up being the
+   * real judge of what was interesting.
+   */
+  const src = fs.readFileSync(new URL("../cc-agent/scanner.mjs", import.meta.url), "utf8");
+  assert.match(
+    src,
+    /pickBar\(\s*result\.allScores,\s*\{[^}]*perWeek:\s*READ_PER_WEEK/s,
+    "calibrate() no longer passes the read budget, so it is back to 2 a week",
+  );
+  assert.match(
+    src,
+    /config\.calibration\?\.selector !== SELECTOR_VERSION/,
+    "a machine will keep a bar from the old scale for up to seven days after a deploy",
+  );
+  assert.match(
+    src,
+    /maxFiles:\s*CALIBRATION_MAX_FILES/,
+    "calibration is uncapped again, so a large corpus can be killed at 30 minutes forever",
+  );
+  assert.ok(
+    !/^const (HOME|CONFIG|CALIBRATION_DAYS|EVERY_HOURS) =/m.test(src),
+    "a constant is defined here AND in index.mjs, which is two answers the day one changes",
+  );
+});
+
+test("the selector version is reported, so two scales cannot be confused", () => {
+  // A bar of 2.1 meant something on the pre-December scale and passes everything on this one.
+  // `session_tracking_status` shows `selector` beside `bar` for exactly that reason.
+  const src = fs.readFileSync(new URL("../cc-agent/scanner.mjs", import.meta.url), "utf8");
+  assert.match(src, /selector:\s*SELECTOR_VERSION/, "the run summary does not say which selector ran");
+});

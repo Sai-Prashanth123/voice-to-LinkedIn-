@@ -41,7 +41,7 @@
  */
 
 import { z } from "zod";
-import { saveState, scan, send } from "../../cc-agent/index.mjs";
+import { configuredBar, saveState, scan, SELECTOR_VERSION, send } from "../../cc-agent/index.mjs";
 
 /**
  * What sort of key this is, without trusting its name.
@@ -111,12 +111,14 @@ export const sessionTools = [
     config: {
       title: "Scan Claude Code sessions for content candidates",
       description:
-        "Read this machine's recent Claude Code sessions, keep only the genuinely unusual ones, " +
-        "and send a digest of what was said and decided to the content system (clause 4.4). " +
+        "Read this machine's recent Claude Code sessions and send a digest of what Josh SAID to " +
+        "the content system (clause 4.4). The local filter does NOT decide what is interesting — " +
+        "since 4 December it only measures whether there is enough of his own prose in a session " +
+        "to be worth a model reading it. Whether his reader would care is judged server-side, " +
+        "against the `audience` section of his library. " +
         "Runs entirely locally: session logs never leave this machine, and the digest carries no " +
-        "code and no tool output. Most sessions produce nothing, which is the intended result — " +
-        "a version surfacing ten candidates a day is worse than none. Use dry_run first on a new " +
-        "machine to see what the filter would pass before anything is sent.",
+        "code and no tool output. Most sessions still produce nothing, which is the intended " +
+        "result. Use dry_run first on a new machine to see what would be sent.",
       inputSchema: {
         dry_run: z.boolean().optional()
           .describe(
@@ -146,13 +148,30 @@ export const sessionTools = [
 
       const { digests, skipped, overflow, allScores, state } = result;
 
+      /*
+       * `bar` AND `bar_calibrated` ARE REPORTED, and that is the visible half of a real fix.
+       *
+       * This tool called `scan()` with no arguments, so it used the hard-coded default while the
+       * scheduled job used the bar the machine had calibrated for itself. Two bars on one machine,
+       * and this was the only one with a test. `scan`'s default now reads the same config the
+       * scheduler writes — but a fix nothing reports is indistinguishable from no fix, so the bar
+       * that actually ran is in the answer.
+       */
       const summary = {
         sessions_changed: result.changed,
         passed_the_filter: digests.length,
         set_aside: skipped + overflow,
         held_back_by_the_cap: overflow,
-        // The distribution is how the threshold was chosen, and how it should be re-chosen against
-        // this machine's sessions rather than assumed. eval/calibrate-cc.mjs prints it in full.
+        // Three different silences, which used to share one number.
+        below_floor: result.below_floor,
+        below_bar: result.below_bar,
+        unreadable: result.unreadable,
+        still_open: result.still_open,
+        bar: result.bar,
+        bar_calibrated: configuredBar().calibrated,
+        selector: SELECTOR_VERSION,
+        // The distribution is how the bar was chosen, and how it should be re-chosen against this
+        // machine's sessions rather than assumed. eval/calibrate-cc.mjs prints it in full.
         scores_seen: allScores.length,
         highest_score: allScores.length > 0 ? Math.max(...allScores) : null,
       };
@@ -168,9 +187,10 @@ export const sessionTools = [
             preview: String(d.digest).slice(0, 600),
           })),
           note: digests.length === 0
-            ? "Nothing passed the filter. On most days that is correct. If it is never anything, " +
-              "run eval/calibrate-cc.mjs — the default threshold was set against a corpus that is " +
-              "not this machine's."
+            ? `Nothing reached the bar of ${result.bar}. Read below_floor against below_bar before ` +
+              `concluding anything: below_floor means those sessions had too little of his own ` +
+              `prose to be worth a model read, below_bar means they did and this machine's bar is ` +
+              `set above them. Only the second is a reason to run eval/calibrate-cc.mjs.`
             : "Nothing was sent and the seen-list is unchanged. Run again without dry_run to send.",
         };
       }
@@ -179,7 +199,14 @@ export const sessionTools = [
         // Still mark them seen: they were read and judged, and re-reading them tomorrow would cost
         // the same and reach the same answer.
         saveState(state);
-        return { ...summary, sent: 0, note: "Nothing was interesting enough to send." };
+        return {
+          ...summary,
+          sent: 0,
+          // Not "nothing was interesting enough": this filter no longer judges that, and saying so
+          // would report a verdict nothing here is entitled to reach.
+          note: "Nothing had enough of his own prose in it to be worth sending. Whether anything " +
+            "was INTERESTING is not decided here — that happens server-side.",
+        };
       }
 
       await send(digests, { url: creds.url, key: creds.key });

@@ -28,10 +28,10 @@ import {
   GATE_SYSTEM,
   GATE_USER,
   LEARN_SYSTEM,
+  MIN_STRENGTH,
   PROMPT_VERSION,
-  TRIAGE_CLAUDE_CODE_SYSTEM,
-  TRIAGE_SLACK_SYSTEM,
-  TRIAGE_TRANSCRIPT_SYSTEM,
+  TRIAGE_BAR,
+  triageSystem,
 } from "../../supabase/functions/_shared/prompts.ts";
 import { sourceEntry } from "../../supabase/functions/_shared/entry.ts";
 import { writingSources } from "../sources.mjs";
@@ -1252,24 +1252,54 @@ export const briefTools = [
       title: "Get the standard for surfacing content candidates",
       description:
         "The bar something must clear to be worth putting in front of Josh (4.3, 4.4), assembled " +
-        "from prompts.ts so this and worker-triage judge by the same words. Most material produces " +
-        "NOTHING and that is the intended result — a version surfacing ten candidates a day is " +
-        "worse than none, because he stops reading them. Returns the standard and how much room " +
-        "is left under today's cap. Finish by calling submit_candidates.",
+        "from prompts.ts so this and worker-triage judge by the same words. For a Claude Code " +
+        "session the question is NOT whether anything unusual happened — it is whether his reader " +
+        "could make a decision they could not make before, judged against the `audience` section " +
+        "of his own library, which this returns an address for. Most material produces NOTHING " +
+        "and that is the intended result. Returns the standard and how much room is left under " +
+        "today's cap. Finish by calling submit_candidates.",
       inputSchema: {
         source: z.enum(["claude_code", "call_transcript", "slack"])
           .describe("Where the material came from. Each has its own standard."),
+        bodies: z.enum(["once", "all"]).optional().describe(
+          "Default `once`: the library is an INDEX of addresses, not its bodies, because this " +
+          "response has to survive a 2 KB cut. Pass `all` to inline the section bodies into " +
+          "`system` when your client cannot fetch a library:// URI.",
+        ),
       },
     },
 
     async handler(args, { db }) {
       const source = args.source;
 
-      const SYSTEMS = {
-        claude_code: TRIAGE_CLAUDE_CODE_SYSTEM,
-        call_transcript: TRIAGE_TRANSCRIPT_SYSTEM,
-        slack: TRIAGE_SLACK_SYSTEM,
-      };
+      /*
+       * THE READER REACHES THE JUDGE THROUGH THE SAME ALLOWLIST AS EVERY OTHER BRIEF.
+       *
+       * This handler loaded no library at all until 4 December, which is why the session scanner
+       * spent two months asking whether a working session was unusual while the `audience` section
+       * — Josh's own words — said his reader does not want narration of the work. `views.ts` is the
+       * one place that decides who may see what, and it exists because the MCP server once built
+       * its own copy and handed the gate sections it must never see.
+       */
+      const library = await libraryText(db, "triage");
+      const pointers = libraryPointers(library.rows, "triage");
+      const inlineBodies = (args.bodies ?? "once") === "all";
+
+      /*
+       * POINTERS BY DEFAULT, and the asymmetry with worker-triage is deliberate.
+       *
+       * The worker inlines the bodies because it is talking to a model over an API with no 2 KB
+       * limit. This response goes to Josh's client, which truncates at about 2 KB — and the triage
+       * system text is already ~1.2 KB, so inlining 3,700 characters of library would push
+       * `the_bar` and `room_left_today` below the cut with nothing in the response saying so. The
+       * gate brief made the same trade first; `triage-brief.test.mjs` asserts this one so it reads
+       * as a decision rather than as drift.
+       *
+       * Only claude_code is given a library, matching worker-triage. See the note there.
+       */
+      const forThisSource = source !== "claude_code"
+        ? ""
+        : (inlineBodies ? library.text : pointers.text);
 
       // The cap counts what Josh has been SHOWN in the last day, across every source — the same
       // subtraction _shared/triage.ts makes. Reported rather than merely enforced, so a run that
@@ -1285,22 +1315,34 @@ export const briefTools = [
 
       const room = Math.max(0, cap - surfacedToday);
 
-      return {
+      return seal((chars) => ({
+        read_this_first: readThisFirst({
+          chars,
+          tool: "get_triage_brief",
+          keys: pointers.sections.map((s) => s.key),
+          recover: `call get_triage_brief again with source: "${source}"`,
+        }),
         source,
-        system: SYSTEMS[source],
+        system: triageSystem(source, forThisSource, MIN_STRENGTH),
         prompt_version: PROMPT_VERSION,
+        library_version: library.version,
+        library_pointers: source === "claude_code"
+          ? { view: "triage", sections: pointers.sections, inlined: inlineBodies }
+          : null,
 
         daily_cap: cap,
         surfaced_today: surfacedToday,
         room_left_today: room,
 
-        the_bar: [
-          "Strength 4 or 5 out of 5. Anything below is discarded before Josh sees it, whatever you say about it.",
-          "Empty is the expected result most of the time. Do not pad the list.",
-          "Summarise what HAPPENED, neutrally. Never what Josh concluded — that is his to say.",
-          "Record every person and company mentioned. None of them is cleared by recording it.",
-          "One opening question per candidate. It is stored, not sent: he sees it when he next opens a session.",
-        ],
+        /*
+         * ONE DEFINITION OF THE BAR, FROM prompts.ts.
+         *
+         * This was five hand-written bullets restating the standard. They were served identically
+         * for all three sources, they were not derived from the prompt, and they would have gone on
+         * saying "Strength 4 or 5" in words that no longer matched it — the two-copies-of-one-truth
+         * fault, in the response a human reads.
+         */
+        the_bar: TRIAGE_BAR(MIN_STRENGTH, source),
 
         // Stated because a run that cannot tell "nothing was interesting" from "there was no room"
         // reports the first and means the second.
@@ -1312,7 +1354,7 @@ export const briefTools = [
         next: "Call submit_candidates with the source_ref and your candidates. The cap and the " +
           "strength bar are applied server-side, so submitting more than the room does no harm — " +
           "the strongest are kept and the rest are simply not surfaced.",
-      };
+      }));
     },
   },
 

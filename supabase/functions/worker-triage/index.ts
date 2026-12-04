@@ -21,14 +21,11 @@ import { callStructured, MODELS } from "../_shared/llm.ts";
 import { admin, getSetting, logEvent } from "../_shared/db.ts";
 import { loadSecrets } from "../_shared/secrets.ts";
 import { json } from "../_shared/jobs.ts";
-import {
-  PROMPT_VERSION,
-  TRIAGE_CLAUDE_CODE_SYSTEM,
-  TRIAGE_SLACK_SYSTEM,
-  TRIAGE_TRANSCRIPT_SYSTEM,
-} from "../_shared/prompts.ts";
+import { PROMPT_VERSION, type TriageSource, triageSystem } from "../_shared/prompts.ts";
 import { TriageSchema } from "../_shared/schemas.ts";
-import { applyCandidates, candidateRoom } from "../_shared/triage.ts";
+import { loadLibrary } from "../_shared/library.ts";
+import { notice } from "../_shared/notices.ts";
+import { applyCandidates, candidateRoom, MIN_STRENGTH } from "../_shared/triage.ts";
 import type { MomentSource } from "../_shared/types.ts";
 
 interface Pending {
@@ -60,7 +57,31 @@ Deno.serve(async (req) => {
  * confidentiality problem (15.4).
  */
 async function ingestDigests(db: SupabaseClient, body: {
-  digests: { session_id: string; digest: string; started_at?: string }[];
+  digests: {
+    session_id: string;
+    digest: string;
+    started_at?: string;
+    /*
+     * The local substance score. Carried, stored, and NEVER put in a prompt.
+     *
+     * THIS IS THE NARROW POINT FOR BOTH INGEST PATHS, which is why it is widened here rather than
+     * only in `http.mjs`. The scheduled scanner POSTs to `/mcp/sessions` and is re-projected on the
+     * way through; `scan_sessions` calls `cc-agent`'s own `send()`, which POSTs straight to this
+     * function. Fixing the projection in `http.mjs` alone would have fixed one of the two and
+     * looked complete.
+     *
+     * Why it is worth carrying at all: without it there is no way to ask whether the laptop is
+     * admitting junk or withholding gold. The old selector ran for two months at three-for-three
+     * and nobody could say whether the fault was the local filter or the prompt, because the two
+     * stages shared no recorded number. `triage_judged` now holds `local_score` beside `surfaced`.
+     *
+     * Why it must not reach the model: a judge handed a number labelled "score" will use it to pick
+     * `strength`. Stage one measures how much of Josh is in the file; stage two measures whether his
+     * reader would care. Letting the first anchor the second collapses the design back into one
+     * judgement.
+     */
+    score?: number;
+  }[];
   source?: MomentSource;
 }): Promise<Response> {
   const source = body.source ?? "claude_code";
@@ -80,7 +101,15 @@ async function ingestDigests(db: SupabaseClient, body: {
     // idea every two hours.
     const { error } = await db.from("jobs").insert({
       type: "triage_digest",
-      payload: { source, source_ref: d.session_id, digest: d.digest },
+      payload: {
+        source,
+        source_ref: d.session_id,
+        digest: d.digest,
+        // Both were accepted and dropped before today: `started_at` arrived on every digest and
+        // was read by nothing, so a judge could not know a session was three days old.
+        started_at: typeof d.started_at === "string" ? d.started_at : null,
+        local_score: Number.isFinite(d.score) ? d.score : null,
+      },
       dedupe_key: `triage:${source}:${d.session_id}`,
     });
     if (error) continue;
@@ -103,7 +132,21 @@ async function sweep(db: SupabaseClient): Promise<Response> {
   // today. It is enforced here in code, because a prompt asked to be selective will drift.
   const room = await candidateRoom(db, dailyCap);
   if (room <= 0) {
-    return json({ ok: true, surfaced: 0, reason: "daily candidate cap reached" });
+    /*
+     * REPORTED, because `ok: true, surfaced: 0` is also what "found nothing" looks like.
+     *
+     * Three different silences used to arrive identically: nothing was waiting, the judge said no,
+     * and the cap was full. Only the last is something anyone can act on, and it was the one with
+     * no trace at all. `session_tracking_status` now reads this.
+     */
+    await logEvent(db, "triage_capped", "warn", {
+      cap: dailyCap,
+      means:
+        `The daily candidate cap of ${dailyCap} is already used, so digests waiting in the queue ` +
+        `were not judged. They are still pending and the next run takes them. This is not "nothing ` +
+        `was interesting".`,
+    }).catch(() => {});
+    return json({ ok: true, surfaced: 0, reason: "daily candidate cap reached", capped: true });
   }
 
   // Claimed with SKIP LOCKED rather than plain-selected. Two overlapping sweeps reading the same
@@ -122,6 +165,15 @@ async function sweep(db: SupabaseClient): Promise<Response> {
     return json({ ok: true, surfaced: 0, reason: "nothing waiting" });
   }
 
+  /*
+   * The library, read ONCE for the whole sweep rather than once per job.
+   *
+   * Ten jobs would otherwise be ten reads of the same two sections. It is read per invocation and
+   * never cached across them, so an edit Josh makes to `audience` steers the very next sweep — which
+   * is the entire reason this goes through `views.ts` instead of being pasted into the prompt.
+   */
+  const library = await loadLibrary(db, "triage");
+
   let surfaced = 0;
   const results: { ref: string; candidates: number }[] = [];
   const deferred: number[] = [];
@@ -134,7 +186,34 @@ async function sweep(db: SupabaseClient): Promise<Response> {
       continue;
     }
 
-    const p = job.payload as { source: MomentSource; source_ref: string; digest: string };
+    const p = job.payload as {
+      source: MomentSource;
+      source_ref: string;
+      digest: string;
+      started_at?: string | null;
+      local_score?: number | null;
+    };
+
+    /*
+     * Narrowed rather than cast, because `MomentSource` is wider than what can be triaged.
+     *
+     * `raw_capture` and `prompted_session` are things Josh brought in himself; there is no triage
+     * prompt for them and there should not be. A job carrying one is a bug somewhere upstream, and
+     * the honest response is to close it and say so — not to hand a model an undefined system
+     * prompt, which is what an unchecked index into a record would have done.
+     */
+    const source = p.source;
+    if (!isTriageSource(source)) {
+      await logEvent(db, "triage_source_unknown", "warn", {
+        source: String(source),
+        source_ref: p.source_ref,
+        means:
+          "A triage job named a source with no triage prompt. It is closed rather than retried, " +
+          "because retrying cannot make the source valid. Something queued it wrongly.",
+      }).catch(() => {});
+      await db.from("jobs").update({ status: "done" }).eq("id", job.id);
+      continue;
+    }
     if (p.source === "slack" && !slackEnabled) {
       /*
        * 4.5.2 — off by default until Josh says otherwise, and now off permanently: `worker-slack`
@@ -150,7 +229,8 @@ async function sweep(db: SupabaseClient): Promise<Response> {
     }
 
     try {
-      const found = await triageOne(db, p, room - surfaced);
+      // `source` rather than `p.source`: the guard above narrowed the value, not the object.
+      const found = await triageOne(db, { ...p, source }, room - surfaced, library);
       surfaced += found;
       results.push({ ref: p.source_ref, candidates: found });
       await db.from("jobs").update({ status: "done" }).eq("id", job.id);
@@ -172,27 +252,71 @@ async function sweep(db: SupabaseClient): Promise<Response> {
     }).in("id", deferred);
   }
 
+  /*
+   * ONE notice per sweep, not one per candidate.
+   *
+   * Clause 4.3.4 says the opening QUESTION is stored rather than asked, and it still is — nothing
+   * here pushes a question at him. But "raised when Josh next opens a session" needs something for
+   * a session to raise, and until today there was nothing: `next_work` reported a bare count,
+   * candidates carried no name, and the only way to find one was to know to ask. He said he would
+   * "pick one and write the post", which he cannot do if he cannot see them.
+   *
+   * Per sweep rather than per candidate because this file's neighbours record what happens when a
+   * channel produces a row per event: 1,581 stale notices at ten a day, "which is precisely how a
+   * person learns to ignore the channel that is meant to tell them something broke".
+   */
+  if (surfaced > 0) {
+    await notice(
+      db,
+      "ideas_from_sessions",
+      `${surfaced} new idea${surfaced === 1 ? "" : "s"} came out of your Claude Code sessions and ` +
+        `${surfaced === 1 ? "is" : "are"} waiting on your answers. Nothing has been written from ` +
+        `${surfaced === 1 ? "it" : "them"} — pick one and the interview starts there.`,
+      { actedOn: ["list_moments", "next_interview_question"] },
+    ).catch(() => {});
+  }
+
   return json({ ok: true, surfaced, deferred: deferred.length, results });
 }
 
-const SYSTEMS: Record<string, string> = {
-  claude_code: TRIAGE_CLAUDE_CODE_SYSTEM,
-  call_transcript: TRIAGE_TRANSCRIPT_SYSTEM,
-  slack: TRIAGE_SLACK_SYSTEM,
-};
+/** The three sources that have a triage prompt. Narrows `MomentSource`, which is wider. */
+function isTriageSource(s: MomentSource): s is TriageSource {
+  return s === "claude_code" || s === "call_transcript" || s === "slack";
+}
 
 async function triageOne(
   db: SupabaseClient,
-  p: { source: MomentSource; source_ref: string; digest: string },
+  p: {
+    source: TriageSource;
+    source_ref: string;
+    digest: string;
+    started_at?: string | null;
+    local_score?: number | null;
+  },
   room: number,
+  library: { prompt: string; version: number },
 ): Promise<number> {
   // Claude Code volume is the cost driver (~700 sessions/month even after local filtering), so it
   // gets the cheap model. Transcripts and Slack are lower volume and carry more nuance.
   const model = p.source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET;
 
+  /*
+   * ONLY `claude_code` IS GIVEN THE LIBRARY, and the asymmetry lives here where a test can see it.
+   *
+   * The reader judgement is the change being made, and call transcripts are the one triage path
+   * that has ever produced anything usable. Rebuilding the broken path is not the moment to alter
+   * the working one. `triageSystem` renders whatever library it is handed, so passing "" is a
+   * decision rather than an argument quietly ignored inside the function — which is the
+   * granted-passed-rendered-nowhere fault `gate-inputs-agree.test.ts` exists to catch.
+   *
+   * Worth revisiting: the reader is the same reader whatever the material, so transcripts would
+   * probably benefit. That is Josh's call, not a tidy-up.
+   */
+  const forThisSource = p.source === "claude_code" ? library.prompt : "";
+
   const result = await callStructured(TriageSchema, {
     model,
-    system: SYSTEMS[p.source],
+    system: triageSystem(p.source, forThisSource, MIN_STRENGTH),
     messages: [{ role: "user", content: p.digest.slice(0, 60_000) }],
     effort: "medium",
     maxTokens: 2000,
@@ -200,7 +324,36 @@ async function triageOne(
     promptVersion: PROMPT_VERSION,
   }, { db });
 
+  const offered = result.candidates ?? [];
+
   // The filter, the cap and the writes live in _shared/triage.ts, so the Claude Code path
   // through cc-submit applies identical rules rather than a second copy of them.
-  return await applyCandidates(db, p, result.candidates ?? [], room);
+  const surfaced = await applyCandidates(db, p, offered, room);
+
+  /*
+   * LOGGED EVEN WHEN NOTHING SURFACED, which is the case that could not be seen before.
+   *
+   * A column on `moments` cannot record this: the row only exists when a candidate surfaces, so
+   * "the laptop passed it and the reader judge said no" left no trace anywhere. That is exactly the
+   * question two months of three-for-three could not answer — was the local filter admitting junk,
+   * or was the prompt rejecting good material? `local_score` beside `offered` and `surfaced`
+   * answers it, and `library_version` says which version of his own words did the rejecting.
+   */
+  await logEvent(db, "triage_judged", "info", {
+    source: p.source,
+    source_ref: p.source_ref,
+    local_score: p.local_score ?? null,
+    session_started_at: p.started_at ?? null,
+    offered: offered.length,
+    surfaced,
+    strengths: offered.map((c) => Number(c.strength)).filter((n) => Number.isFinite(n)),
+    library_version: p.source === "claude_code" ? library.version : null,
+    prompt_version: PROMPT_VERSION,
+    means: surfaced === 0
+      ? "The judge read this and surfaced nothing. With a local_score well above the bar this is " +
+        "the prompt's verdict, not a quiet machine."
+      : `${surfaced} of ${offered.length} offered candidate(s) cleared the strength bar and the cap.`,
+  }).catch(() => {});
+
+  return surfaced;
 }

@@ -129,7 +129,27 @@ export function fakeDb(seed: Record<string, Row[]> = {}): any {
           }
         } else {
           calls.inserts++;
-          for (const p of list) rows().push({ ...p });
+          /*
+           * An `id` is minted when the row has none, because a serial primary key is not an
+           * optional convenience — `applyCandidates` reads `moment.id` straight back out of the
+           * insert and writes `moment_names` and `interview_turns` against it. Without this the
+           * fake hands back `undefined` and the child rows all key off nothing, which looks like a
+           * passing insert and a silently broken relationship.
+           */
+          for (const p of list) {
+            const row = { ...p };
+            if (row.id === undefined) {
+              const ids = rows().map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+              row.id = (ids.length > 0 ? Math.max(...ids) : 0) + 1;
+            }
+            rows().push(row);
+          }
+          // The rows AS STORED, so a caller reading back the minted id gets the real one.
+          return {
+            data: rows().slice(-list.length),
+            error: null,
+            count: list.length,
+          };
         }
         return { data: list, error: null, count: list.length };
       }
@@ -162,6 +182,32 @@ export function fakeDb(seed: Record<string, Row[]> = {}): any {
       },
       is(col: string, val: unknown) {
         filters.push((r) => (val === null ? r[col] === null || r[col] === undefined : r[col] === val));
+        return self;
+      },
+      /**
+       * `ilike` — case-insensitive, and modelled as a LITERAL compare.
+       *
+       * Added for `setIdeaName`, which uses it to find a title already taken. Without it the fake
+       * threw, the caller's `.catch()` swallowed the throw, and "the candidate was named" looked
+       * like a passing path while no title was ever written. A missing method that becomes a silent
+       * no-op is the fault this file's header warns about.
+       *
+       * An unescaped wildcard THROWS rather than being interpreted. That one caller escapes `%`,
+       * `_` and `\` before calling precisely because it wants a literal match, and a fake that
+       * guessed at wildcards would let an over-matching read look like a passing test.
+       */
+      ilike(col: string, pattern: string) {
+        const raw = String(pattern);
+        if (/(^|[^\\])[%_]/.test(raw)) {
+          throw new Error(
+            `fake-db models ilike as a literal compare, and "${raw}" carries an unescaped ` +
+              `wildcard. Model it properly rather than letting the filter match more than meant.`,
+          );
+        }
+        const wanted = raw.replace(/\\([%_\\])/g, "$1").toLowerCase();
+        filters.push((r) =>
+          typeof r[col] === "string" && (r[col] as string).toLowerCase() === wanted
+        );
         return self;
       },
       in(col: string, vals: unknown[]) {
@@ -199,6 +245,30 @@ export function fakeDb(seed: Record<string, Row[]> = {}): any {
         filters.push((r) => r[col] !== undefined && r[col] !== null && r[col] < (val as never));
         return self;
       },
+      /**
+       * `not(column, operator, value)` — PostgREST's negation, as the real client spells it.
+       *
+       * Added 4 December for `earlierCandidates`, which reads `.not("notes", "is", null)`. Only the
+       * `is`/`eq` operators are modelled, and anything else THROWS rather than quietly matching
+       * everything: a filter the fake does not understand must not become a filter that passes, or
+       * a test asserting "only rows with notes were compared" would pass against a read that
+       * compared all of them. That is the check-with-nothing-to-check fault, inside the fake.
+       */
+      not(col: string, op: string, val: unknown) {
+        if (op === "is") {
+          filters.push((r) =>
+            val === null ? !(r[col] === null || r[col] === undefined) : r[col] !== val
+          );
+        } else if (op === "eq") {
+          filters.push((r) => r[col] !== val);
+        } else {
+          throw new Error(
+            `fake-db does not model not(${col}, "${op}", …). Add it rather than letting the ` +
+              `filter silently pass everything.`,
+          );
+        }
+        return self;
+      },
       order(col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) {
         // PostgREST's own defaults: ascending unless told otherwise, and NULLS LAST on ascending.
         orderBy = { col, asc: opts?.ascending !== false, nullsFirst: opts?.nullsFirst === true };
@@ -213,10 +283,32 @@ export function fakeDb(seed: Record<string, Row[]> = {}): any {
         limit = n;
         return self;
       },
+      /*
+       * `insert(...).select(...).single()` WRITES, and until 4 December it did not.
+       *
+       * Both of these ran `apply()`, which is a SELECT. So the extremely common PostgREST shape
+       *
+       *     const { data } = await db.from("t").insert(row).select("id").single();
+       *
+       * inserted nothing and returned either `null` or — worse — the first row that happened to
+       * already be in the table. Any handler written that way was untestable against this fake,
+       * which is exactly why `applyCandidates` had no test for two months while being the function
+       * that decides what enters Josh's permanent idea bank.
+       *
+       * So a write mode is honoured here, and the row comes back as the database would return it.
+       */
       maybeSingle() {
+        if (mode !== "select") {
+          const { data } = run();
+          return Promise.resolve({ data: (data as Row[])[0] ?? null, error: null });
+        }
         return Promise.resolve({ data: apply()[0] ?? null, error: null });
       },
       single() {
+        if (mode !== "select") {
+          const { data } = run();
+          return Promise.resolve({ data: (data as Row[])[0] ?? null, error: null });
+        }
         return Promise.resolve({ data: apply()[0] ?? null, error: null });
       },
       update(p: Row) {

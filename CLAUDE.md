@@ -77,6 +77,7 @@ Postgres.
 | answers your questions | `answer_interview`, **his exact words**, untidied |
 | "write the next one" | **one_step:** ask what he wants written, then `start_post`. **interviewed:** `next_work`, then the **draft-post** skill |
 | "nothing much happened this week" / "ask me some questions" | the **/sweep** command — his own set 2, five questions, five ideas, no interview |
+| "what came out of my sessions" | `session_tracking_status` — the machines, and what the judge did with what they sent |
 | "stop asking me questions" | `set_writing_mode` — only ever when he asks for it |
 | — | the **gate-check** skill, in a fresh breath, never while writing |
 | "put it out Tuesday" | `mark_ready` — the only thing that authorises publishing |
@@ -125,6 +126,50 @@ a question on asked-with-nothing-produced. So record what was **actually** asked
 an optimistic count rewords his own questions on the strength of questions he never heard. Set 2's
 five stand at 14 asks and 0 material, all of it through Telegram where an answer was one line with
 no follow-up — a reason to expect more from a conversation, not evidence that there is more.
+
+## Ideas out of his Claude Code sessions
+
+A scheduled job on **his** machine reads his session logs, and a judge on the server decides whether
+any of it is worth a post. Two stages, and the split is the point: the laptop has no model and must
+never have a key, so it cannot judge, and the server cannot read his disk.
+
+- **Locally, `substance` in `cc-agent/index.mjs`** measures *how much of Josh is in the file* —
+  enough of his own messages, enough of them in sentences, enough range. It does **not** decide
+  whether a session is interesting. Keep every numeric contract on it intact: floor-rejected scores
+  exactly 0, floor-passed scores strictly above 0, and `interesting` is `score >= bar` as the last
+  expression. `calibrate()` passes `bar: Infinity` to guarantee a weekly 30-day pass sends nothing,
+  and that is the only thing stopping it.
+- **On the server, `worker-triage`** judges reader interest against the live `audience` section,
+  reached through the `triage` view in `views.ts`. So a rule Josh adds to `audience` steers the
+  scanner with no deploy — the only steering wheel he has on this feature.
+
+**It asked the wrong question for two months.** The old selector scored a session for being
+*unusual*, and discarded anything where he had not used a reflective keyword before any model saw
+it. It ran once, on 5 October, produced three candidates, and all three were killed or parked. Two of
+the three opened `why_interesting` with the literal words *"An assumption turned out to be wrong"* —
+the third bullet of the prompt, quoted back. Meanwhile his own `audience` section says his reader
+does not want narration of the work, does not want the mechanics of a build, and wants findings
+rather than method. A working session is almost entirely those three things.
+
+**The trap, if you touch the prompt.** The `audience` section is written as cutting rules for a
+*draft*. Handed to a judge without the bridge paragraph, it becomes a set of tests the *session* must
+pass — and every session fails all of them. The result is zero candidates again, reached from the
+opposite side, and it looks exactly like a judge being appropriately strict.
+`triage-inputs-agree.test.ts` fails if that paragraph goes missing.
+
+A candidate is an **idea, never a draft** — enforced four ways, including a database constraint — and
+`why_interesting` is the idea: the decision his reader could make differently, in one line. It is
+what `applyCandidates` renders into `notes`, so it is the sentence he actually reads.
+
+Nothing is pushed at him mid-session (4.3.4): the opening question is stored, and one notice per
+sweep says ideas are waiting. `triage_judged` fires on every judged digest **including the
+zero-candidate ones**, which is the only way to tell "the laptop passed it and the prompt said no"
+from "nothing was interesting" from "the daily cap was full".
+
+**It reaches nobody until it is installed on his machine.** `setup_session_tracking` returns the
+command and only he can run it. Do not install it here against the live project: this laptop's
+sessions are our build work, and filing them into his bank is permanent under 6.3. M-000083 and
+M-000084 are what that looks like.
 
 ## The skills
 
