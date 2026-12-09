@@ -27,7 +27,8 @@ export const VERSION = "0.1.0";
  * exchange, while isError is a tool saying "that did not work, here is why", which the model can
  * read and act on. Almost everything that goes wrong here is the second kind.
  *
- * @param onCall optional audit hook, called with (name, ok, ms) after every invocation
+ * @param onCall optional audit hook, called with (name, ok, ms, why) after every invocation.
+ *               `why` is the error text, and only on a failure.
  */
 /**
  * Arguments a tool does not declare.
@@ -91,10 +92,22 @@ export function wrap(tool, context, onCall) {
         }],
       };
     } catch (err) {
-      onCall?.(tool.name, false, Date.now() - started);
       const message = err instanceof DbError
         ? err.message
         : `${tool.name} failed: ${err?.message ?? String(err)}`;
+      /*
+       * THE REASON GOES WITH IT.
+       *
+       * This used to call `onCall?.(tool.name, false, ms)` and drop `err` on the floor, so the audit
+       * row said a tool failed and nothing about why. On 9 December that cost a diagnosis: six
+       * `create_draft` failures on Josh's connector could be seen, counted and timed, and the only
+       * way to find out what they were was to reason from how long they took.
+       *
+       * A failure nobody can read is most of the way to a failure nobody noticed, which is the
+       * defect this repository keeps finding. The message is already built for the caller one line
+       * down; the audit gets the same text.
+       */
+      onCall?.(tool.name, false, Date.now() - started, message);
       return { content: [{ type: "text", text: message }], isError: true };
     }
   };

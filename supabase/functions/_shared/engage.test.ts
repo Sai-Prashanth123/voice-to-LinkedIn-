@@ -713,3 +713,80 @@ Deno.test("one notice per run, and it says the options are unchecked", async () 
   assertEquals(db.tables.notices.length, 1);
   assertStringIncludes(String(db.tables.notices[0].body), "UNCHECKED");
 });
+
+/*
+ * JOSH, 8 DECEMBER 2026: "They arrive too late. Friday's posts didn't come through until Monday
+ * evening my time, and the 72-hour cut-off hid them a few hours later."
+ *
+ * Two causes. The schedule is one and is fixed in a migration. The other is here: newest-first with
+ * a per-run cap and no aging term, which can leave a post inside the window unattempted until it
+ * expires. These two pin the half that lives in this file.
+ */
+
+Deno.test("the last slot of a full run goes to the post closest to expiring", async () => {
+  /*
+   * Fifty posts, one to fifty hours old, cap three. Newest-first alone would take a01, a02, a03 and
+   * would do that again on the next run and the one after — a50 is at hour 50 of a 72-hour window
+   * and would never be reached. The reservation spends the LAST slot on it, so the newest two are
+   * still served first and the back of the queue drains.
+   */
+  const db = fakeDb({
+    creator_posts: Array.from({ length: 50 }, (_, i) => postRow(i + 1)),
+    settings: [setting("comment_posts_per_run", 3), setting("comment_options_per_post", 1)],
+  });
+
+  const run = fakeWriter(1);
+  const out = await draftWaiting(db, run.write);
+
+  assertEquals(out.posts, 3, "the cap should still bite");
+  assertEquals(
+    run.seen.slice(0, 2),
+    ["a01", "a02"],
+    `the newest two must still come first, got ${run.seen.join(",")}`,
+  );
+  assertEquals(
+    run.seen[2],
+    "a50",
+    `the last slot should hold the oldest post still in the window, got ${run.seen[2]}`,
+  );
+});
+
+Deno.test("a fresh post left to expire is reported as a fault, not counted as backlog", async () => {
+  /*
+   * Two posts, both now outside the window, and only ONE of them is a failure.
+   *
+   * The first was two hours old when the poll stored it: we had it in time and never drafted it.
+   * The second was already five weeks old when we first saw it — that is the back catalogue the
+   * window exists to absorb, and counting it as a fault would make the signal useless.
+   *
+   * Before 9 December both landed in `aged_out` and nothing distinguished them, which is why the
+   * symptom reached Josh before the system noticed it.
+   */
+  const db = fakeDb({
+    creator_posts: [
+      postRow(100, {
+        activity_id: "ours",
+        handle: "wewatch",
+        seen_at: hoursAgo(98),
+      }),
+      postRow(900, {
+        activity_id: "backlog",
+        handle: "oldstuff",
+        seen_at: hoursAgo(100),
+      }),
+    ],
+    settings: [setting("comment_posts_per_run", 3)],
+  });
+
+  const run = fakeWriter(1);
+  const out = await draftWaiting(db, run.write);
+
+  assertEquals(out.posts, 0, "both are outside the window, so neither is drafted");
+  assertEquals(out.aged_out, 2, "both are still counted as aged out");
+  assertEquals(
+    out.expired_while_waiting,
+    1,
+    "only the one that was fresh when we stored it is a fault",
+  );
+  assertEquals(out.expired_handles, ["wewatch"], "and the warn event must be able to name them");
+});

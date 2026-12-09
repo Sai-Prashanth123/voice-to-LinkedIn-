@@ -202,6 +202,14 @@ export const COMMENT_MAX_AGE_HOURS = 72;
 const MIN_SENTENCES = 2;
 const MAX_SENTENCES = 5;
 
+/**
+ * How long a post may wait in the queue before a run holds its last slot for it.
+ *
+ * A day: long enough that an ordinary busy run still spends every slot on the newest posts, short
+ * enough that nothing reaches 72 hours unattempted.
+ */
+const RESERVE_AFTER_HOURS = 24;
+
 /** A ceiling on one run regardless of settings, so a mis-set row cannot empty the token budget. */
 const HARD_POST_CEILING = 10;
 
@@ -554,8 +562,32 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
     options_discarded: drafted.dropped,
     discarded_because: drafted.dropped_why,
     too_old_to_comment_on: drafted.aged_out,
+    /*
+     * Of those, the ones we had in time. `too_old_to_comment_on` on its own could not distinguish a
+     * back catalogue from posts the schedule lost, which is why Josh had to report the symptom
+     * himself rather than the system reporting the fault.
+     */
+    expired_while_waiting: drafted.expired_while_waiting,
     undated_so_not_eligible: drafted.undated,
   });
+
+  /*
+   * A post that was fresh when we stored it and is now too old is a FAULT, not a statistic — the
+   * poll's schedule or the per-run cap lost something it could have drafted. Said at warn level so
+   * `worker-ops` carries it to Josh, and with the handles, because "two expired" and "two expired,
+   * both of them the creator you comment on most" are different problems.
+   */
+  if (drafted.expired_while_waiting > 0) {
+    await logEvent(db, "comment_posts_expired_unattempted", "warn", {
+      count: drafted.expired_while_waiting,
+      at_least: drafted.expired_sample_full,
+      handles: drafted.expired_handles,
+      window_hours: drafted.window_hours,
+      means: "These were inside the window when the poll first stored them and were never " +
+        "drafted, so they were ours to write and we did not get to them. Either the poll did not " +
+        "run often enough or the per-run cap is too low for how much these creators post.",
+    });
+  }
 
   if (drafted.options > 0) await announce(db, drafted);
 
@@ -587,6 +619,7 @@ export async function poll(db: SupabaseClient, write: OptionWriter = optionsFor)
     still_waiting: drafted.remaining,
     discarded: drafted.dropped,
     too_old_to_comment_on: drafted.aged_out,
+    expired_while_waiting: drafted.expired_while_waiting,
     means: harvestError
       ? `The scraper did not answer, so nothing new was collected. ${drafted.options} option(s) ` +
         `were drafted from posts already stored.`
@@ -923,6 +956,22 @@ interface Drafted {
   dropped_why: string[];
   /** Undrafted posts now past the window. Not a backlog to drain — a backlog to stop counting. */
   aged_out: number;
+  /**
+   * The subset of `aged_out` that we HAD IN TIME and never got to: inside the window when it was
+   * first seen, undrafted, and now too old.
+   *
+   * Split out on 9 December 2026 because the single `aged_out` count could not show the failure Josh
+   * reported. A creator's ten-month back catalogue and a Friday post the schedule never came back
+   * for landed in the same integer, and the comment above it called the whole number "a backlog to
+   * stop counting" — so the fault was being reported as normal. These two are different facts: one
+   * is material arriving old, which is expected, and the other is the poll or the cap losing posts
+   * that were ours to draft.
+   */
+  expired_while_waiting: number;
+  /** Which creators lost posts that way, so the warn event names them rather than just counting. */
+  expired_handles: string[];
+  /** True when the aged-out sample was full, so `expired_while_waiting` is a floor, not a total. */
+  expired_sample_full: boolean;
   /** Undrafted posts whose date could not be read, so recency cannot be asserted either way. */
   undated: number;
   window_hours: number;
@@ -966,6 +1015,9 @@ export async function draftWaiting(
     dropped: 0,
     dropped_why: [],
     aged_out: 0,
+    expired_while_waiting: 0,
+    expired_handles: [],
+    expired_sample_full: false,
     undated: 0,
     window_hours: hours,
   };
@@ -1003,7 +1055,73 @@ export async function draftWaiting(
   out.aged_out = agedOut ?? 0;
   out.undated = undated ?? 0;
 
+  /*
+   * WHICH OF THE AGED-OUT POSTS WERE OURS TO DRAFT.
+   *
+   * `seen_at` is what tells them apart, and it was already on the row. A post whose gap between
+   * `posted_at` and `seen_at` is INSIDE the window was fresh when the poll first stored it: we had
+   * it in time and never got to it, so it expired in the queue. One already outside the window when
+   * first seen simply arrived old, which is the back catalogue the window exists to absorb.
+   *
+   * Partitioned here rather than in the query because PostgREST cannot compare two columns in a
+   * filter. The rows are narrow and the set is small — 37 on 30 November, the largest seen.
+   */
+  const STALE_SAMPLE = 500;
+  const { data: stale } = await db
+    .from("creator_posts")
+    .select("handle, posted_at, seen_at")
+    .is("drafted_at", null)
+    .lt("posted_at", cutoff)
+    // Ordered, because `row-ceiling.test.ts` is right: a limit without an order returns an
+    // arbitrary slice, so the figure below would wobble between runs for no reason. Newest of the
+    // expired first — those are the ones a schedule or cap problem would have just lost.
+    .order("posted_at", { ascending: false })
+    .limit(STALE_SAMPLE);
+  const expired = (stale ?? []).filter((r) => {
+    if (!r.posted_at || !r.seen_at) return false;
+    const waitedFrom = new Date(r.seen_at).getTime() - new Date(r.posted_at).getTime();
+    return waitedFrom < hours * 3_600_000;
+  });
+  out.expired_while_waiting = expired.length;
+  out.expired_handles = [...new Set(expired.map((r) => r.handle as string))].sort();
+  /*
+   * "500" and "at least 500" are different facts, and a count that silently means the second is the
+   * defect this repository keeps finding. The sample has never been close — 37 is the largest
+   * backlog seen — but if it is ever the binding constraint the number must say so rather than
+   * reading as a total.
+   */
+  out.expired_sample_full = (stale ?? []).length === STALE_SAMPLE;
+
   const queue = (waiting ?? []) as StoredPost[];
+
+  /*
+   * ONE SLOT HELD FOR THE OLDEST POST STILL INSIDE THE WINDOW.
+   *
+   * Newest-first plus a per-run cap and no aging term means a post at hour 50 sits behind every
+   * newer post on every run until it expires — so the queue could lose a post it was never too
+   * busy to draft, which is half of what Josh reported on 8 December. The ordering itself is right
+   * and stays (see COMMENT_MAX_AGE_HOURS): the newest post is worth the most. This only guarantees
+   * the BACK of the queue drains, by spending the last slot of a full run on the post closest to
+   * expiring.
+   *
+   * It costs one of three slots only when the run is full AND something has been waiting a day,
+   * which is exactly when starvation is possible.
+   */
+  if (queue.length === cap && cap > 0) {
+    const reserveBefore = new Date(Date.now() - RESERVE_AFTER_HOURS * 3_600_000).toISOString();
+    const { data: oldest } = await db
+      .from("creator_posts")
+      .select("activity_id, handle, author_name, url, posted_at, text")
+      .is("drafted_at", null)
+      .gte("posted_at", cutoff)
+      .lt("posted_at", reserveBefore)
+      .order("posted_at", { ascending: true })
+      .limit(1);
+    const starving = (oldest ?? [])[0] as StoredPost | undefined;
+    if (starving && !queue.some((q) => q.activity_id === starving.activity_id)) {
+      queue[queue.length - 1] = starving;
+    }
+  }
   if (cap === 0 || queue.length === 0) {
     out.remaining = Math.max(0, inWindow ?? 0);
     return out;

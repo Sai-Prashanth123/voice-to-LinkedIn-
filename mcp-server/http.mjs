@@ -114,11 +114,14 @@ export async function handleMcpRequest(request, options = {}) {
   // The audit row is written on a best-effort basis and never blocks the answer. A logging failure
   // must not turn a working tool call into an error — but it is reported to the host's console, so
   // a silently unlogged server is visible rather than assumed.
-  const audit = (name, ok, ms) => {
+  const audit = (name, ok, ms, why) => {
     db.insert("system_events", {
       kind: "mcp_http_call",
       severity: ok ? "info" : "warn",
-      detail: { tool: name, scope: auth.scope, ok, ms },
+      // `why` only on a failure, and capped: it is a tool's own error text, which is sometimes a
+      // validation message and sometimes a sentence about a draft. Without it the row says a tool
+      // failed and leaves no way to find out what happened — see the note in server.mjs's `wrap`.
+      detail: { tool: name, scope: auth.scope, ok, ms, ...(ok ? {} : { why: String(why ?? "").slice(0, 300) }) },
     }).catch((err) => console.error(`mcp audit failed: ${err?.message ?? err}`));
   };
 

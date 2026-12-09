@@ -47,7 +47,7 @@ looking at it.
 | The gate | Claude Opus 5 | Judging whether a post could have been written by anyone else needs the better model, not the cheaper one. |
 | The interview | Claude Sonnet 5 | Many short turns. Needs judgement, not maximum capability. |
 | Call and Slack triage | Claude Sonnet 5 | Moderate volume, and names have to be caught reliably. |
-| Claude Code triage | Claude Haiku 4.5 | ~700 sessions a month even after local filtering. Volume dominates. |
+| Claude Code triage | Claude Haiku 4.5 | ~43 sessions a month after local filtering. The original ~700 estimate was an order of magnitude high. |
 | Transcription | Deepgram (Whisper as fallback) | Cheapest per minute at this volume; Claude does not take audio. |
 | Dedup embeddings | Hugging Face `bge-m3` | Free at this volume, and 1024 dimensions like the OpenAI alternative, so a swap does not write vectors the column cannot hold. Used only to check you are not retelling a story. |
 

@@ -1,0 +1,31 @@
+-- The creator poll ran on weekdays only, and the 72-hour window expired what the weekend delayed.
+--
+-- JOSH, 8 DECEMBER 2026: "They arrive too late. Friday's posts didn't come through until Monday
+-- evening my time, and the 72-hour cut-off hid them a few hours later."
+--
+-- 0061 scheduled it '0 7,15 * * 1-5' and gave the reason:
+--
+--   "Weekdays only, because his market does not post much at the weekend and two runs that find
+--    nothing still pay for the fetch -- the poll cannot narrow by date, so every run is a full
+--    fetch of each profile."
+--
+-- Both halves of that have since stopped holding.
+--
+-- THE PREMISE IS CONTRADICTED BY HIS OWN QUEUE. Jen Allen-Knuth posted on Friday 4 December at
+-- 17:02 and Saturday the 5th at 15:27. Both sat with drafted_at null and both aged out: the people
+-- he watches do post at the weekend.
+--
+-- THE COST ARGUMENT IS WEAKER THAN WHEN IT WAS WRITTEN. The poll now reads profiles through the
+-- console path, which the cost model carries at $0, and it submits a job and collects it on a later
+-- run rather than fetching inside the isolate.
+--
+-- AND THE WINDOW DID NOT EXIST IN 0061. The recency floor was added on 30 November, five weeks
+-- later, and nothing re-read this schedule against it. Friday 15:00 was the last run until Monday
+-- 07:00 -- a 64-hour hole -- and a 72-hour floor then discarded what the hole had delayed. Each
+-- decision was defensible alone; together they lost posts.
+--
+-- Seven days closes the hole at the source. A Saturday post is seen on Sunday at 07:00, about
+-- sixteen hours old, so COMMENT_MAX_AGE_HOURS stays at 72 and his "day or two" is untouched.
+select cron.unschedule('creator-poll');
+select cron.schedule('creator-poll', '0 7,15 * * *',
+  $$select public.invoke_worker('worker-engage')$$);

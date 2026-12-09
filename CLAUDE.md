@@ -143,12 +143,19 @@ never have a key, so it cannot judge, and the server cannot read his disk.
   reached through the `triage` view in `views.ts`. So a rule Josh adds to `audience` steers the
   scanner with no deploy — the only steering wheel he has on this feature.
 
-**The judge is Haiku, and that is measured rather than assumed.** It used to be Haiku because
+**The judge is Haiku, and nobody has established that it should be.** It used to be Haiku because
 Claude Code was "the cost driver (~700 sessions/month)" — a figure `READ_PER_WEEK = 10` reduced to
-about 43, which also made it the *lowest* volume triage path rather than the highest. So the reason
-died and the choice was re-tested: six dry runs, three per tier, over three real working sessions and
-one synthetic session carrying a finding. **Identical decisions every run, and no consistent
-difference in the writing.** There was nothing to buy by upgrading.
+about 43, which also made it the *lowest* volume triage path rather than the highest. The reason
+died, the choice was re-tested on 4 December, and **that test was void.** `LLM_PROVIDER` is `gemini`
+and `GEMINI_MODELS` maps STRONG, MID and CHEAP all to `gemini-3.1-flash-lite`, so the six "per tier"
+runs were one model asked twice, and the identical answers were the only answers possible. Retracted
+9 December. Every validation of the scanner was flash-lite's work too, not Haiku's.
+
+**The lesson is the general one, and it is in `llm.ts` now:** a tier is what you ask for and a model
+is what answers. The dry run guarded the first carefully — an unknown tier is refused, the tier is
+echoed back — and nothing recorded the second, so the comparison could not be shown to be empty.
+Both `triage_judged` sites now carry `model_resolved`, and the dry run returns
+`tiers_are_distinct`. Read that before believing any comparison made with this route.
 
 Re-ask it rather than reasoning about it: `POST worker-triage { dry_run: true, digest, model: "mid" }`
 puts the same material in front of another tier and **writes nothing** — no moment, no job, no

@@ -7,7 +7,9 @@
  *
  *   STRONG — the drafter and the gate. Where quality decides the outcome.
  *   MID    — the interviewer and transcript/Slack triage. High turn count, still needs judgement.
- *   CHEAP  — Claude Code session classification. ~700/month, so cost dominates (4.4.3).
+ *   CHEAP  — Claude Code session triage. Chosen when that path was believed to be ~700 calls a
+ *            month; `READ_PER_WEEK = 10` makes it about 43, so the premise is gone and the
+ *            choice is unmeasured rather than justified. See `modelFor` in worker-triage.
  *
  * PROVIDERS
  *
@@ -36,6 +38,12 @@
  *     whole build exists to make. It is not a judgement to delegate to the cheapest available model.
  *   - Prompt caching, adaptive thinking and effort control do not exist on the OpenAI-compatible
  *     path, so latency and cost measured there do not transfer.
+ *   - AND A TIER COMPARISON IS VOID WHENEVER THE MAP COLLAPSES. If a provider resolves STRONG, MID
+ *     and CHEAP to one model — Gemini's free tier does, see GEMINI_MODELS — then asking two tiers
+ *     the same question asks one model twice and the identical answers mean nothing. This was not
+ *     written down here, and on 4 December 2026 a Haiku-versus-Sonnet result was recorded in
+ *     worker-triage, believed, and published to the cost model; all fifty-seven runs had gone to
+ *     flash-lite. Check `modelName("STRONG") !== modelName("CHEAP")` before comparing tiers.
  *
  * Switch with:  update vault.secrets set secret = 'huggingface' where name = 'LLM_PROVIDER';
  *               (or 'groq', or 'anthropic')
@@ -354,9 +362,13 @@ export function retryableStatus(status: number): boolean {
 /**
  * Worth asking a DIFFERENT provider?
  *
- * Only when the provider itself failed. A refused request, a schema error or an empty completion
- * will come back the same from everyone, so handing over would turn one clear failure into three
- * slow ones.
+ * When this provider cannot serve this request. Usually that is the provider failing — a schema
+ * error or an empty completion WILL come back the same from everyone, so handing over there would
+ * turn one clear failure into three slow ones.
+ *
+ * But "refused" is not one category, and reading it as one cost Josh two comments on 8 December. A
+ * request refused for its SIZE is refused by this provider's ceiling, not by the request being bad:
+ * the next provider has a different ceiling, or none. See the 413 clause in `isTransient`.
  */
 export function shouldHandOver(message: string): boolean {
   return message.includes("TRANSIENT");
@@ -394,9 +406,30 @@ function hasKey(p: CompatProvider): boolean {
  * These retry rather than answering. Jobs have a bounded attempt count, so a genuinely wrong key
  * ends as a dead job and a loud error — which is a problem to fix, not a verdict to act on.
  */
-function isTransient(status: number, detail: string): boolean {
+export function isTransient(status: number, detail: string): boolean {
   if (status === 429 || status >= 500) return true;
   if (status === 401 || status === 402 || status === 403) return true;
+  /*
+   * 413 IS NOT TRANSIENT, AND IT BELONGS HERE ANYWAY.
+   *
+   * This predicate decides one thing — whether to hand over to another provider — and "the service
+   * failed" was only ever a proxy for it. A 413 is PERMANENT for this provider and this payload: the
+   * same request will be refused every time. It is still the clearest possible reason to try the next
+   * provider, because the next one has a different ceiling, or none at all.
+   *
+   * Josh, 8 December 2026: two of the posts he was waiting on got no comments. A Gemini 503 handed
+   * over to Groq, Groq answered `413: Request too large ... tokens per minute (TPM): Limit 8000`,
+   * and because 413 was missing from this list the chain RETHREW instead of continuing — so
+   * OpenRouter and Hugging Face were never reached, and Hugging Face has no per-minute token budget
+   * and would have taken it.
+   *
+   * `retryableStatus` deliberately does NOT gain 413: retrying an over-size request in place sends
+   * the identical request to the identical ceiling.
+   *
+   * This function and `clampCompletion` are exported for the same reason `retryableStatus` and
+   * `shouldHandOver` are: so the tests exercise these decisions rather than a copy of them.
+   */
+  if (status === 413) return true;
   return status === 400 &&
     (detail.includes("json_validate_failed") || detail.includes("max completion tokens"));
 }
@@ -575,6 +608,14 @@ export const COMPAT: Record<"groq" | "huggingface" | "gemini" | "openrouter", Co
 };
 
 /**
+ * The least completion worth asking for. Below this a structured reply cannot be emitted at all, so
+ * a provider with less than this left after the prompt cannot serve the request and is handed over
+ * from rather than attempted. 256 was already the floor clampCompletion clamped to; the change is
+ * that it is now a refusal threshold instead of a value to send anyway.
+ */
+const MIN_VIABLE_COMPLETION = 256;
+
+/**
  * Groq's free tier counts prompt + max_completion_tokens against a per-minute budget and rejects the
  * request outright if the sum exceeds it — it does not truncate. Asking for a large completion
  * "just in case" therefore fails calls that would comfortably have fitted.
@@ -582,7 +623,7 @@ export const COMPAT: Record<"groq" | "huggingface" | "gemini" | "openrouter", Co
  * So the requested completion is clamped to what is actually left. Rough token estimate: English
  * averages close to four characters per token, and erring high is the safe direction here.
  */
-function clampCompletion(
+export function clampCompletion(
   p: CompatProvider,
   system: string,
   messages: unknown,
@@ -600,7 +641,32 @@ function clampCompletion(
   if (p.tpmBudget === null) return floor;
   const chars = system.length + JSON.stringify(messages).length;
   const promptTokens = Math.ceil(chars / 3.5);
-  return Math.max(256, Math.min(floor, p.tpmBudget - promptTokens));
+  const left = p.tpmBudget - promptTokens;
+
+  /*
+   * IT USED TO MEASURE THIS AND SEND THE REQUEST ANYWAY.
+   *
+   * The line here was `Math.max(256, Math.min(floor, left))`. When `left` came out NEGATIVE — the
+   * prompt alone over the whole per-minute budget — it floored to 256 and posted a request this
+   * function had already proved would be refused. Josh reported the result on 8 December 2026: two
+   * of the posts he was waiting on got no comments, and the error was `groq 413: Request too large`.
+   *
+   * The arithmetic for one comment on Groq: the `commenting` library view is 30,139 characters
+   * inline, so promptTokens is about 9,154 against a 7,500 budget, and `left` is MINUS 1,654. The
+   * number saying "this cannot work" was in hand before the call, and nothing read it.
+   *
+   * So it refuses, and it refuses in the one form that keeps the run alive: TRANSIENT, which
+   * `shouldHandOver` reads, so the next provider is tried instead of the run dying here. A provider
+   * whose per-minute budget this prompt cannot fit is not a failure of the prompt.
+   */
+  if (left < MIN_VIABLE_COMPLETION) {
+    throw new Error(
+      `TRANSIENT ${p.name} 413: prompt is ~${promptTokens} tokens against a ${p.tpmBudget} budget, ` +
+        `leaving ${left} for the completion — refused before sending, handing over`,
+    );
+  }
+
+  return Math.min(floor, left);
 }
 
 /**

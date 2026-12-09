@@ -225,22 +225,54 @@ test("one definition of which model judges, read by the real path and the dry ru
   assert.match(src, /tier \? DRY_RUN_TIERS\[tier\] : modelFor\(source\)/, "the dry run has its own default again");
 });
 
-test("the model choice carries a measurement, not an argument", () => {
+test("the model choice states what is known, and a comparison names what answered it", () => {
   /*
-   * This is a comment test, which is unusual and deliberate. The choice of model here was made on a
-   * volume premise (~700 sessions a month) that quietly became false, and the symptom of getting it
-   * wrong is a judge that looks like it is working and is simply not good enough at the task —
-   * invisible from any output. So the line is allowed to say CHEAP only while it also says what was
-   * measured. If someone changes the model, they have to change the measurement too, which means
-   * taking one.
+   * A COMMENT TEST, AND IT USED TO DEMAND THE WRONG THING.
+   *
+   * It read "the model choice carries a measurement, not an argument" and asserted the presence of
+   * `measured 4 December 2026|Six dry runs`. That measurement was void: `LLM_PROVIDER` is gemini,
+   * `GEMINI_MODELS` maps all three roles to `gemini-3.1-flash-lite`, and the six runs compared one
+   * model with itself. So this test REQUIRED a false claim to be present, and would have gone red
+   * if someone removed it.
+   *
+   * The repair is not to drop the assertion — the original worry was sound, and the symptom of a
+   * judge that is merely not good enough is still invisible from any output. It is to assert the
+   * thing that would have caught it: a tier is what you ASK FOR and a model is what ANSWERS, and a
+   * claim about tiers is worth nothing unless the resolved model is on the record beside it.
    */
   const src = Deno.readTextFileSync(new URL("../worker-triage/index.ts", import.meta.url));
   const fn = src.slice(src.indexOf("function modelFor"), src.indexOf("async function judgeOnly"));
 
   assert.ok(!/700 sessions\/month even after local filtering\), so it/.test(fn), "the dead premise is back as the live reason");
   assert.match(fn, /READ_PER_WEEK/, "the real volume is not stated");
-  assert.match(fn, /measured 4 December 2026|Six dry runs/, "no measurement is recorded for the choice");
   assert.match(fn, /dry_run: true, model: "mid"/, "the way to re-ask the question is not written down");
+
+  // The retraction stays readable. Someone re-reading this choice has to meet the reason the last
+  // comparison was worthless before they trust a new one.
+  assert.match(
+    fn,
+    /VOID|retract/i,
+    "the 4 December comparison was invalid and the comment must still say so",
+  );
+  assert.match(
+    fn,
+    /gemini-3\.1-flash-lite/,
+    "the comment should name the single model all three tiers resolved to, or the claim is abstract",
+  );
+
+  // AND THE GUARD THAT WOULD HAVE CAUGHT IT. Both judging paths must record what actually answered,
+  // not only the tier that was requested.
+  const judged = src.split('logEvent(db, "triage_judged"');
+  assert.equal(judged.length, 3, "expected two triage_judged sites: the dry run and the live path");
+  for (const [i, site] of judged.slice(1).entries()) {
+    const body = site.slice(0, site.indexOf("}).catch"));
+    assert.match(
+      body,
+      /model_resolved: modelName\(/,
+      `triage_judged site ${i + 1} records a tier but not the model that answered, which is the ` +
+        `exact gap that made the 4 December measurement unfalsifiable`,
+    );
+  }
 });
 
 test("the dry run refuses an unknown tier rather than falling back", async () => {

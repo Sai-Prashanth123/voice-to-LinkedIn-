@@ -159,13 +159,16 @@ We will raise these with you rather than letting them appear on a bill:
   8,300 characters against roughly 1,200 before — so a single judgement costs several times what it
   used to. There are simply a fifteenth as many of them.
 
-  **The model stayed on Haiku, and that is now a measurement rather than an assumption.** The old
-  reason for the cheap model was the 700 figure, which is gone, so it was re-tested: six runs, three
-  on Haiku and three on Sonnet, over the same four sessions. Identical decisions every time, and no
-  consistent difference in the quality of the writing. Upgrading would have cost more for nothing
-  anyone could measure. `node eval/calibrate-cc.mjs` still calibrates the local filter against your
-  own machine rather than an assumed threshold, and the model can be re-tested the same way at any
-  time without writing anything to your idea bank.
+  **The model stayed on Haiku, and we have not shown that it should.** On 4 December we reported a
+  test of this — six runs, three on Haiku and three on Sonnet, identical decisions — and that test
+  was invalid. The system is currently configured to a free Google tier whose three quality settings
+  all point at the same model, so both halves of the comparison were the same model and the matching
+  answers meant nothing. We retracted it on 9 December. The honest position is that Haiku is an
+  inherited choice, the question of whether a stronger judge would pick differently is open, and it
+  cannot be settled until the system runs on paid models. `node eval/calibrate-cc.mjs` still
+  calibrates the local filter against your own machine rather than an assumed threshold, and the
+  model can be re-asked at any time without writing anything to your idea bank — the route now
+  reports which model actually answered, which is what was missing.
 - **Storage growth.** Audio accumulates and is never deleted, because 6.3 forbids it. Around 2 GB a
   year. Well inside Pro's 100 GB, but it is a line that only goes up.
 

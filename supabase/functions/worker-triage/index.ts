@@ -17,7 +17,13 @@
  */
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { callStructured, MODELS, type ModelId } from "../_shared/llm.ts";
+import {
+  MODELS,
+  callStructured,
+  modelName,
+  provider,
+  type ModelId,
+} from "../_shared/llm.ts";
 import { admin, getSetting, logEvent } from "../_shared/db.ts";
 import { loadSecrets } from "../_shared/secrets.ts";
 import { json } from "../_shared/jobs.ts";
@@ -123,26 +129,38 @@ function modelFor(source: TriageSource): ModelId {
    *
    * So the expectation going in was that this had to be upgraded.
    *
-   * THE REASON THAT REPLACED IT, measured 4 December 2026 rather than argued. Six dry runs, three
-   * per tier, over four digests: three real working sessions from a development laptop and one
-   * synthetic session carrying a finding a VP of Sales could act on.
+   * THE MEASUREMENT THAT REPLACED IT, AND THE RETRACTION OF THAT MEASUREMENT.
    *
-   *   CHEAP  3 real -> 0 candidates.  synthetic -> 1 at strength 5, three times out of three.
-   *   MID    3 real -> 0 candidates.  synthetic -> 1 at strength 5, three times out of three.
+   * This comment claimed, from 4 December to 9 December 2026: "measured 4 December rather than
+   * argued. Six dry runs, three per tier ... Identical decisions, every run ... There is no
+   * measured difference to buy."
    *
-   * Identical decisions, every run. The `why_interesting` wording varies between runs within each
-   * tier by about as much as it varies between tiers, and neither tier was consistently sharper —
-   * MID's best run and CHEAP's best run were equivalent, and so were their vaguest. There is no
-   * measured difference to buy.
+   * THAT MEASUREMENT WAS VOID, and the way it was void is worth more than the claim was.
+   * `LLM_PROVIDER` is `gemini`, and `GEMINI_MODELS` maps STRONG, MID and CHEAP all to
+   * `gemini-3.1-flash-lite` — llm.ts says so in capitals, because on that free tier every other
+   * model allows twenty requests A DAY. So all fifty-seven of those dry runs went to ONE model.
+   * The comparison compared flash-lite with flash-lite and found no difference, which is the only
+   * result it could ever have returned.
    *
-   * So this is unchanged, which is the same line for a sound reason instead of a dead one. The
-   * honest caveats: one positive case, and it was written for the test rather than taken from his
-   * work. A harder or more ambiguous session might separate the tiers, and that session does not
-   * exist here — only his machine has the material that would settle it.
+   * WHY IT READ AS A REAL RESULT. The dry-run route is careful about tiers: `DRY_RUN_TIERS` names
+   * three, an unknown one is refused rather than defaulted, and the tier is echoed in the response
+   * and the event — all so that "a typo cannot report a comparison that never happened". Every one
+   * of those guards passed. They check that the CALLER asked for the right tier; nothing checked
+   * what the tier RESOLVED TO, and the resolution is where the three became one. `llm_calls.model`
+   * had the answer — `gemini-3.1-flash-lite`, fifty-seven times — and no part of the comparison
+   * read it.
    *
-   * RE-ASK IT RATHER THAN REASONING ABOUT IT. POST `{ dry_run: true, model: "mid" }` with a digest
-   * puts the same material in front of another tier and writes nothing. That route is why this
-   * comment contains a measurement instead of an argument.
+   * SO THE QUESTION IS OPEN. Nothing is known about whether a stronger judge would decide these
+   * differently, and nothing CAN be known while one provider answers for every tier. The honest
+   * state is: this line is a cost choice inherited from a premise that died, now held because
+   * changing it would also be unmeasured, and the scanner's whole validation — fifteen real
+   * sessions rejected, a synthetic positive accepted — was flash-lite's work and not Haiku's.
+   *
+   * RE-ASK IT RATHER THAN REASONING ABOUT IT, AND CHECK THE MODEL IT ANSWERED ON. POST
+   * `{ dry_run: true, model: "mid" }` with a digest puts the same material in front of another
+   * tier and writes nothing. The response now reports the RESOLVED model as well as the tier, so a
+   * comparison can see for itself whether two tiers were two models. On a provider whose tiers
+   * collapse, the answer is no and the run is worth nothing.
    */
   return source === "claude_code" ? MODELS.HAIKU : MODELS.SONNET;
 }
@@ -203,6 +221,17 @@ async function judgeOnly(
     // event log would hold two verdicts on the same digest with nothing to tell them apart.
     model,
     model_tier: tier ?? "default",
+    /*
+     * WHAT THE TIER ACTUALLY RESOLVED TO.
+     *
+     * `model` above is a capability ROLE — "CHEAP", "MID" — and a role is not a judge. Between
+     * 4 and 9 December a tier comparison was recorded here and believed, and it was worthless
+     * because the configured provider maps all three roles to one model. The guards all checked
+     * that the right tier was ASKED FOR; nothing recorded what answered. These two fields are that
+     * record, so the next comparison can see on its own evidence whether it compared anything.
+     */
+    model_resolved: modelName(model),
+    provider: provider(),
     source_ref: body.session_id ?? null,
     local_score: body.local_score ?? null,
     offered: offered.length,
@@ -224,6 +253,11 @@ async function judgeOnly(
     source,
     model,
     model_tier: tier ?? "default",
+    // Read these two before trusting any comparison made with this route: two tiers that resolve
+    // to one model are one judge asked twice.
+    model_resolved: modelName(model),
+    provider: provider(),
+    tiers_are_distinct: modelName("STRONG") !== modelName("CHEAP"),
     library_version: library.version,
     prompt_version: PROMPT_VERSION,
     prompt_chars: system.length,
@@ -534,6 +568,18 @@ async function triageOne(
   await logEvent(db, "triage_judged", "info", {
     source: p.source,
     source_ref: p.source_ref,
+    /*
+     * WHICH JUDGE. The live path recorded no model at all until 9 December, so
+     * `session_tracking_status`'s "what the judge did" panel could show a verdict and not say what
+     * produced it — and a dry run's verdict beside it could not be compared to anything.
+     *
+     * `model_resolved` is the one that matters. The tier is what we asked for; this is what
+     * answered. A tier comparison was recorded as a measurement on 4 December and retracted on the
+     * 9th precisely because nothing on either path wrote this field down. See `modelFor`.
+     */
+    model,
+    model_resolved: modelName(model),
+    provider: provider(),
     local_score: p.local_score ?? null,
     session_started_at: p.started_at ?? null,
     offered: offered.length,

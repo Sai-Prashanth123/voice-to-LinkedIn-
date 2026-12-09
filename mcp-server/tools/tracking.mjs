@@ -67,8 +67,10 @@ export const trackingTools = [
         "Set up automatic reading of Claude Code sessions on the machine the person is using. " +
         "Returns shell commands that download a small scanner from this connector and schedule it " +
         "every 2 hours. The scanner reads ~/.claude/projects locally, sets its own bar from that " +
-        "machine's last 30 days, and sends only a short digest of the rare unusual session (their " +
-        "words and what was decided — never code, tool output or the logs). Every run reports in, " +
+        "machine's last 30 days, and sends a short digest of the few sessions with enough of the " +
+        "person's own thinking in them to be worth reading (their words and what was decided — " +
+        "never code, tool output or the logs). It does not judge whether a session is interesting; " +
+        "a model on the server does that, against who he writes for. Every run reports in, " +
         "so session_tracking_status shows the machine even on a quiet day. " +
         "IN CLAUDE CODE: run the commands yourself in the shell for the given platform, then call " +
         "session_tracking_status. IN CLAUDE DESKTOP OR CLAUDE.AI there is no shell: show the " +
@@ -259,9 +261,10 @@ export const trackingTools = [
         })),
         note: rows.length === 0
           ? "No machine has reported in. Call setup_session_tracking on the machine Claude Code is used on."
-          : "Most runs send nothing, which is intended: only the rare unusual session becomes an idea. " +
-            "Anything sent is triaged within about 15 minutes and still needs an interview before it " +
-            "can be drafted.",
+          : "Most runs send nothing, which is intended: a session has to carry enough of his own " +
+            "thinking to be worth reading, and then the judge on the server has to find something " +
+            "in it his reader could act on. Anything sent is triaged within about 15 minutes and " +
+            "still needs an interview before it can be drafted.",
       };
     },
   },
