@@ -8,10 +8,13 @@
  *   GATE        — rejects. Adversarial, never told it wrote the draft, defaults to reject (9.7).
  *
  * PROMPT_VERSION is recorded on every llm_call so a change in output can be traced to a change in
- * instruction rather than guessed at.
+ * instruction rather than guessed at. SO BUMP IT WHEN YOU CHANGE A PROMPT'S WORDING. On 10 December
+ * R1 was reworded inside three prompts and this constant was left alone for half an hour, which
+ * would have made the nine zero-candidate triage verdicts of that morning indistinguishable from
+ * every verdict after them -- a field recording a version that no longer identified anything.
  */
 
-export const PROMPT_VERSION = "2026-12-04.1";
+export const PROMPT_VERSION = "2026-12-10.1";
 
 /* ────────────────────────────────────────────────────────────────────────── *
  * THE INTERVIEW (clause 5)
@@ -748,7 +751,7 @@ export const GATE_CHECKS: GateCheckSpec[] = [
       `post reports: measured, tried, compared against his own practice, or was proved wrong. ` +
       `"I think" is not work. "I checked" is. If the only first-person content is a bare assertion ` +
       `that he agrees or has seen this too, there is no anchor and it fails ON THIS ROUTE — it ` +
-      `may still pass on the fourth, which is the only one that does not need an anchor.\n\n` +
+      `may still pass on the third or the fourth, neither of which needs an anchor.\n\n` +
       `IT FAILS IF THE ADVICE OR THE OPINION COMMITS HIM TO NOTHING. Fluency is not evidence. A ` +
       `confident post full of sensible generalities is precisely the failure you are looking for, ` +
       `and so is agreeing with what his field already agrees with. Judge the stake, not the ` +

@@ -35,8 +35,10 @@ first-person accounts and never looked at a name. Now it does.
 **And it explains the scanner's quiet.** The session judge had the strictest copy of the old R1:
 a session any competent person with the same tools would have had didn't pass. Almost every working
 session is one of those, which is why nine of the ten it judged yesterday surfaced nothing. On your
-new wording it surfaced a clear one at top strength on the first test, and still rejected a session
-that was only build mechanics. The next day of real sessions will show whether that holds.
+new wording it picked out a clear one at top strength on the first test, and still returned nothing
+for a session that was only build mechanics. That was a test run against a made-up session rather
+than one of yours, so treat it as a sign rather than a result — the next day of real sessions is what
+will show whether it holds.
 
 Cheers,
 Naga

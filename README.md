@@ -5,8 +5,11 @@ you. You talk, it asks a few questions, it writes, it checks the draft every way
 checks, and then you
 decide. **It never publishes anything you have not approved with a date.**
 
-**The test every post has to pass:** could anyone else have written this? If yes, it fails. A post
-earns its place because you were in that room and had that conversation.
+**The test every post has to pass:** could anyone else have written this? A post passes if it draws
+on a specific instance of something you did, measured, saw or were told, **or** if it is a framework,
+how-to or opinion written for your reader that takes a position which could turn out wrong. Agreeing
+with common advice, or hedging until there is no claim left to test, fails. Your wording, 10 December
+2026 — the test is stake rather than authorship.
 
 Everything happens through Claude. There is no app to open and no bot to message — both were removed
 on 9 October 2026 because they were two more places for things to go wrong.
