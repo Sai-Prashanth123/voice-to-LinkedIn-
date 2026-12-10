@@ -4,42 +4,29 @@
 
 Hi Josh,
 
-All four done.
+**Seven-day poll — yes, applied.** You were right that the deploy script doesn't push migrations, so
+this one went in separately on 9 December. The schedule row now reads `0 7,15 * * *` where it used to
+read `* * 1-5`. Live before the weekend.
 
-**Scanner — working.** Reporting every two hours, and your 207 and 3 is the 01:13 run exactly. The 3
-is a daily cap rather than the scanner being shy; 15 more are queued and arrive over the next day.
+**R1 and R2 — in, word for word.** One thing worth knowing: the wording also had to go into three
+prompts that spelled out the old rule in prose. The gate was the worst of them — it refused "a
+taxonomy anyone in the field could compile" by name, so your new R1 would have been handed to it as
+context and then overruled. All three now match your wording, with a test so they can't drift apart
+again.
 
-**Seven-day poll — applied, and fair of you to check.** You're right that the deploy script doesn't
-push migrations, so this one went in separately on 9 December. The schedule now reads `0 7,15 * * *`
-where it read `* * 1-5`. Live before the weekend.
+**You're right about R2.** A figure you supplied traces and passes; the hard refusal only applies to
+what the writer adds on its own. Two caveats. "21" passed that check and then failed a different one
+— a figure plus a niche is treated as identifying the company, which is the client rule rather than
+R2. And rewording R1 wouldn't have saved those six drafts: all six also failed the hook check, and
+four failed banned phrases.
 
-**R1 and R2 — in, and the wording was the easy half.** Your text is the live core rules. But R1 was
-also spelled out in prose inside three prompts, all three carrying the old version. The gate was the
-worst of them: it refused "a taxonomy anyone in the field could compile" by name, twice. Your new
-rule would have been handed to it as context and then overruled by the question actually being
-asked. All three now carry your wording, with a test that fails if they ever drift apart again.
+**Your R2 wording caught something we had wrong.** Names were always checked across the draft itself,
+but never inside the writer's own added reasoning — and two comments in our code claimed otherwise.
+Now fixed.
 
-**You're right about R2.** A figure you gave traces and passes; the hard refusal only bites on what
-the writer adds by itself. Two caveats. "21" passed that check and then failed a different one — a
-figure plus a niche is treated as identifying the company, which is the client rule rather than R2.
-And rewording R1 wouldn't have saved those six drafts: all six also failed the hook, and four failed
-banned phrases.
-
-**Your wording caught something we had wrong.** R2 says the writer may never add an uncleared name.
-Two places in our code claimed we checked that. We didn't — figures, quotes and first-person
-accounts only, never a name. Fixed.
-
-**It also explains the scanner's quiet.** The session judge held the strictest copy of the old rule:
-a session anyone with the same tools could have had didn't pass. That is nearly every working
-session, which is why nine of the ten it judged surfaced nothing. On your wording it found a clear
-one first try — though that was a made-up session, so treat it as a sign. The next day of real ones
-will tell.
-
-**And the cost figure I owed you.** Measured rather than estimated: 154 model calls in thirty days,
-all on free tiers, under a cent in total. Nothing at all for drafting or the gate, because those run
-inside your own session and need no key. On a paid key it would be about **$2 a month**, not the $30
-in the cost model — that document was billing six lines of work that never touches a key. Corrected.
-The only real monthly cost today is Supabase, at $25.
+**Scanner.** Confirmed reporting from our side, every two hours. The 3 is its per-run cap, and 15 are
+still queued. Of the ten sessions judged so far one produced an idea, which is the old R1 again: the
+session judge held the strictest copy of it, and nearly every working session failed that test.
 
 Cheers,
 Naga
