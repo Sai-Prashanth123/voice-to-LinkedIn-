@@ -147,8 +147,9 @@ list, naming it, what it is doing, and when it started. A test fails the build i
 list the system checks itself against ever disagree.
 
 **This paragraph used to say the free tiers were why no draft had cleared all eight gate checks.
-Retracted on 10 December 2026, and it was wrong in three ways at once.** Fourteen drafts have passed
-the gate, most recently on 9 November. There are ten checks, not eight -- `shape` was added on
+Retracted on 10 December 2026, and it was wrong in three ways at once.** Thirteen real drafts have
+passed the gate, most recently on 9 November -- fourteen rows carry `gate_passed = true` and one of
+them is an acceptance fixture, which is not a post and should not be counted as one. There are ten checks, not eight -- `shape` was added on
 14 October and `holds_together` on 18 November, at his request. And the gate is not on a free tier
 at all: every gate run since 1 November was Claude inside his own session, because drafting and
 gating happen in Claude Code and need no API key. Measured from `gate_runs` and `drafts`.

@@ -74,7 +74,7 @@ every model call that needs a key:
 `triage_dry_run` calls are excluded as our own prompt testing rather than steady-state work.
 
 **Drafting, the gate, the interview, call-transcript triage, the learning loop and visuals made zero
-server-side model calls in thirty days.** Not because they are idle -- fourteen drafts have passed
+server-side model calls in thirty days.** Not because they are idle -- thirteen drafts have passed
 the gate -- but because they run inside Josh's Claude Code session. The model is his subscription's,
 so there is no API line for them and never was. Six rows of the table above, $23 of its $30, bill
 work that does not touch a key.
