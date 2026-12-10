@@ -1,6 +1,6 @@
 # Josh Fryszer — receipts
 
-_Generated 2026-10-27 by scripts/build-law.mjs. Drawn only from the four calls with no client-identification caveat._
+_Generated 2026-12-10 by scripts/build-law.mjs. Drawn only from the four calls with no client-identification caveat._
 
 ## ⛔ DO-NOT-SAY
 
@@ -17,7 +17,12 @@ either would travel into every drafting prompt from here on. This is an exclusio
 shape: "a vertical SaaS company", "a compliance platform", "a team of forty".
 
 **No receipt, no post.** If a claim cannot point at a line below or at material in the idea bank, it
-does not go in the draft. That is R2, and it is not adjustable.
+does not go in the draft. That is R2, and the learning loop cannot touch it.
+
+What R2 does allow, since 18 November and restated in his own wording on 10 December: reasoning, an
+argument, an implication or a general example may be added, each carrying a one-line reason he reads
+before approving. What may never be added is a missing detail, a figure even in words, a quote, an
+uncleared name, or an account of something he did, saw or was told.
 
 ## The career
 

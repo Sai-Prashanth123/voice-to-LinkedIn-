@@ -34,7 +34,14 @@ hand, and do not quote the file in a draft.
 
 ## The one rule above all others
 
-> Could anyone else have written this? If yes, it fails.
+> **Could anyone else have written this?**
+
+A post passes if it draws on a specific instance of something Josh did, measured, saw or was told,
+or if it is a framework, how-to or opinion written for the reader in the audience section and takes
+a position that could turn out wrong. Agreeing with common advice, or hedging until there is no
+claim left to test, fails. His wording, 10 December 2026.
+
+The test is stake, not authorship. Ask what it would take for the post to be wrong.
 
 Run it on the hook and on the central claim. Everything below is downstream of it.
 

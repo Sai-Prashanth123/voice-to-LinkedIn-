@@ -12,8 +12,13 @@ It lives in the system, is the same one the system's own drafter uses, and you f
 
 > Could anyone else have written this?
 
-If yes, it fails — however well written it is. It passes only because Josh was in that room and had
-that conversation.
+A post passes if it draws on a specific instance of something Josh did, measured, saw or was told,
+**or** if it is a framework, how-to or opinion written for the reader in the `audience` section and
+takes a position that could turn out wrong. Agreeing with common advice, or hedging until there is no
+claim left to test, fails. His wording, 10 December 2026 — and the live standard is still the one you
+fetch, not this paraphrase.
+
+The test is stake, not authorship: ask what it would take for the post to be wrong.
 
 ## Steps
 

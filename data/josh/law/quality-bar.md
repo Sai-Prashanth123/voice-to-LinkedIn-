@@ -1,10 +1,17 @@
 # Josh Fryszer — quality bar
 
-_Generated 2026-10-27 by scripts/build-law.mjs. The master test and the mechanical bans. The gate's own rubrics live in the system, not here._
+_Generated 2026-12-10 by scripts/build-law.mjs. The master test and the mechanical bans. The gate's own rubrics live in the system, not here._
 
 ## The simplest rule
 
-> **Could anyone else have written this? If yes, it fails.**
+> **Could anyone else have written this?**
+
+A post passes if it draws on a specific instance of something Josh did, measured, saw or was told,
+or if it is a framework, how-to or opinion written for the reader in the audience section and takes
+a position that could turn out wrong. Agreeing with common advice, or hedging until there is no
+claim left to test, fails. His wording, 10 December 2026.
+
+The test is stake, not authorship. Ask what it would take for the post to be wrong.
 
 Run it on the hook and on the central claim. That is where generic writing shows first.
 

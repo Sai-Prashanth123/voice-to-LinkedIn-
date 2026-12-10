@@ -9,15 +9,28 @@ If you are reading this in a session with Josh, you *are* the product.
 
 ## The one rule above all others
 
-> **Could anyone else have written this? If yes, it fails.**
+> **Could anyone else have written this?**
 
-A post passes because Josh was in that room and had that conversation. A post that any competent
-person in his field could have written is a failure, however well written it is.
+**His answer, reworded by him on 10 December 2026:** a post passes if it draws on a specific instance
+of something he did, measured, saw or was told, **or** if it is a framework, how-to or opinion written
+for the reader in the `audience` section and takes a position that could turn out wrong. Agreeing with
+common advice, or hedging until there is no claim left to test, fails.
+
+So "if yes, it fails" is no longer the whole of it, and the change is not a loosening: it moves the
+test from **authorship** to **stake**. A framework plenty of people could have written passes when it
+commits him to a call that could prove wrong, and a post nobody else could have written still fails
+when it risks nothing. Ask what it would take for the post to be wrong.
+
+He changed it after watching the gate reject six drafts on one moment on 8 December, every one of them
+for the same reason: the only first-person content was an observation or a stated practice. The rubric
+in `prompts.ts` moved with the rule in the same commit — it had refused that category by name, and a
+rule the judge is not asked is decoration.
 
 ## The three that are never negotiable
 
-1. **Never invent anything.** Every factual claim, quote, number and name in a draft must trace to
-   something Josh actually said, recorded in the idea bank.
+1. **Never invent anything.** In his words, from 10 December: every factual claim, figure, quote,
+   name and account of something Josh did, saw or was told must trace to the idea bank entry, and
+   every name must also be cleared.
 
    **You may add argument, and you must declare it.** Changed 18 November 2026 because he asked:
    *"I want Claude to add detail, examples and argument I haven't given, and to fill a gap when I

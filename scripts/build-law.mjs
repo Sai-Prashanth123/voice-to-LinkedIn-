@@ -221,7 +221,12 @@ either would travel into every drafting prompt from here on. This is an exclusio
 shape: "a vertical SaaS company", "a compliance platform", "a team of forty".
 
 **No receipt, no post.** If a claim cannot point at a line below or at material in the idea bank, it
-does not go in the draft. That is R2, and it is not adjustable.
+does not go in the draft. That is R2, and the learning loop cannot touch it.
+
+What R2 does allow, since 18 November and restated in his own wording on 10 December: reasoning, an
+argument, an implication or a general example may be added, each carrying a one-line reason he reads
+before approving. What may never be added is a missing detail, a figure even in words, a quote, an
+uncleared name, or an account of something he did, saw or was told.
 
 ## The career
 
@@ -324,7 +329,14 @@ function qualityBar(lib) {
     "The master test and the mechanical bans. The gate's own rubrics live in the system, not here.") + `
 ## The simplest rule
 
-> **Could anyone else have written this? If yes, it fails.**
+> **Could anyone else have written this?**
+
+A post passes if it draws on a specific instance of something Josh did, measured, saw or was told,
+or if it is a framework, how-to or opinion written for the reader in the audience section and takes
+a position that could turn out wrong. Agreeing with common advice, or hedging until there is no
+claim left to test, fails. His wording, 10 December 2026.
+
+The test is stake, not authorship. Ask what it would take for the post to be wrong.
 
 Run it on the hook and on the central claim. That is where generic writing shows first.
 

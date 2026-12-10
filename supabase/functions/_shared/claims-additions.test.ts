@@ -233,3 +233,45 @@ Deno.test("an unsourced number in the body is refused even with additions presen
   assertEquals(result.ok, false);
   assert(result.unsourcedNumbers.includes("2206") || result.unsourcedNumbers.includes("2,206"));
 });
+
+/* ── The fourth refusal, which was a comment until 10 December ──────────────── */
+
+/**
+ * Two places claimed this check existed from the day additions shipped —
+ * `0062_draft_additions.sql` ("claims.ts refuses an addition that carries a figure, a quotation, an
+ * uncleared name, or a new first-person claim") and the comment above `additions` in
+ * `handlers/draft.ts`. `verifyAddition` checked figures, quotations and first-person accounts, and
+ * never looked at a name. Josh's reworded R2 of 10 December puts the refusal in the library in his
+ * own words, so these pin it in the code.
+ *
+ * The body deliberately does NOT contain the name in the first test. `verifyDraft` has always
+ * scanned the post body for uncleared names, so a name that reaches the post was already refused;
+ * what was not refused is a name in the ledger entry Josh reads before approving. That is the gap,
+ * and testing it with a clean body is the only way to show the new check is doing the work rather
+ * than the old one.
+ */
+function runNamed(body: string, claims: Claim[], names: { name: string; cleared: boolean }[]) {
+  return verifyDraft(body, claims, ENTRY, names, null);
+}
+
+Deno.test("an uncleared name in an addition is refused even when the post never names them", () => {
+  const result = runNamed(
+    "Their reply rate halved since August.\n\nThe pattern is not unusual in this market.",
+    [SOURCED, added("A competitor of Hardy Relations had the same problem that quarter.")],
+    [{ name: "Hardy Relations", cleared: false }],
+  );
+  assertEquals(result.ok, false, "an uncleared name passed inside an addition");
+  assert(
+    result.failures.join(" ").includes("may not carry a name nobody has cleared"),
+    `wrong refusal: ${result.failures.join(" ")}`,
+  );
+});
+
+Deno.test("a name he has cleared is fine in an addition", () => {
+  const result = runNamed(
+    "Their reply rate halved since August.",
+    [SOURCED, added("Ben would call that a list problem rather than a message problem.")],
+    [{ name: "Ben", cleared: true }],
+  );
+  assertEquals(result.ok, true, `refused a cleared name: ${result.failures.join(" ")}`);
+});

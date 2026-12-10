@@ -208,8 +208,15 @@ THE TEST THIS POST MUST PASS
 
   Could anyone else have written this?
 
-If yes, it fails. It passes only because Josh was in that room and had that conversation. A post that
-could have come from any competent person in his field is a failure, no matter how well written.
+A post passes if it draws on a specific instance of something Josh did, measured, saw or was told, or
+if it is a framework, how-to or opinion written for the reader in the audience section and takes a
+position that could turn out wrong. Agreeing with common advice, or hedging until there is no claim
+left to test, fails. Those are Josh's own words: he reworded R1 on 10 December 2026 and that is the
+rule as it now stands in the core rules.
+
+Authorship is not the test and fluency never was. Plenty of competent people could write a framework,
+so the question to hold the draft against is what it would take for this post to be WRONG. If nothing
+could make it wrong, there is nothing of his in it.
 
 WHAT YOU MAY USE
 
@@ -217,8 +224,9 @@ You have exactly two things: the idea bank entry below, and the reference librar
 do not research, you do not browse, you do not draw on general knowledge about his industry, and you
 do not borrow from other posts.
 
-Every factual claim, quote, number and name must trace to the entry. Nothing else may appear.
-Missing detail stays missing, and the post works without it. Write around a gap; never fill it.
+Every factual claim, figure, quote, name and account of something Josh did, saw or was told must
+trace to the entry, and every name must also be cleared. Missing detail stays missing, and the post
+works without it: write around a gap in his facts, never fill one in.
 
 TWO SECTIONS OF THE LIBRARY HAVE NARROWER USES THAN THE REST
 
@@ -736,14 +744,17 @@ export const GATE_CHECKS: GateCheckSpec[] = [
       `did not. That is a moment that happened to him; it happened at a desk. The test is whether a ` +
       `stranger could have produced THIS POST — not whether the subject matter is public.\n\n` +
       `THE CARVE-OUT ABOVE IS NARROW AND YOU MUST NOT WIDEN IT. A recap of someone else's survey ` +
-      `with an opinion bolted on still fails, and so does a taxonomy anyone in the field could ` +
-      `compile. What separates them is whether he DID something the post reports: measured, tried, ` +
-      `compared against his own practice, or was proved wrong. "I think" is not work. "I checked" ` +
-      `is. If the only first-person content is a bare assertion that he agrees or has seen this ` +
-      `too, there is no anchor and it fails.\n\n` +
-      `It FAILS if it is advice, observation, or a well-expressed opinion that any informed person ` +
-      `could have written. Fluency is not evidence. A confident post full of sensible generalities ` +
-      `is precisely the failure you are looking for.\n\n` +
+      `with an opinion bolted on still fails. What separates them is whether he DID something the ` +
+      `post reports: measured, tried, compared against his own practice, or was proved wrong. ` +
+      `"I think" is not work. "I checked" is. If the only first-person content is a bare assertion ` +
+      `that he agrees or has seen this too, there is no anchor and it fails ON THIS ROUTE — it ` +
+      `may still pass on the fourth, which is the only one that does not need an anchor.\n\n` +
+      `IT FAILS IF THE ADVICE OR THE OPINION COMMITS HIM TO NOTHING. Fluency is not evidence. A ` +
+      `confident post full of sensible generalities is precisely the failure you are looking for, ` +
+      `and so is agreeing with what his field already agrees with. Judge the stake, not the ` +
+      `authorship: since 10 December a framework or a how-to can pass, and plenty of informed ` +
+      `people could write one, so "an informed person could have produced this" is no longer the ` +
+      `whole of the test. What it would take for the post to be wrong is.\n\n` +
       `Added 31 October, after this check failed a run of posts built on published material — a ` +
       `survey, three public threads, a research paper, and a breakdown of detection methods Josh ` +
       `had asked for in writing. Each verdict was right that no scene was present and wrong that ` +
@@ -762,11 +773,32 @@ export const GATE_CHECKS: GateCheckSpec[] = [
       `"My read is that this matters" is an opinion with nothing at stake. "If this number lands ` +
       `on your desk, here is the call I would make and what it costs you if I am wrong" is a ` +
       `position. Ask what it would take for the post to be WRONG. If nothing could make it wrong, ` +
-      `he has not staked anything and it fails. A taxonomy anyone could compile still fails.\n\n` +
+      `he has not staked anything and it fails.\n\n` +
       `The reason this wording was needed: on 17 November a post on Vercel cutting its SDR team ` +
       `from 10 to 1 failed here, correctly under the old rubric — every fact came from SaaStr's ` +
       `recap and Vercel's COO. He published it anyway and then told us the standard was wrong, ` +
-      `not the check. The standard is his; this is him changing it.`,
+      `not the check. The standard is his; this is him changing it.\n\n` +
+      `A FOURTH WAY TO PASS, ADDED 10 DECEMBER: A FRAMEWORK, A HOW-TO, OR AN OPINION WITH A ` +
+      `POSITION IN IT.\n\n` +
+      `Josh reworded R1 himself on 10 December, and this is his sentence: a post passes if it draws ` +
+      `on a specific instance of something he did, measured, saw or was told, OR if it is a ` +
+      `framework, how-to or opinion written for the reader in the audience section and takes a ` +
+      `position that could turn out wrong. So a framework is an admissible form now, and so is a ` +
+      `how-to. Read the audience section before judging one: "written for THAT reader" is half the ` +
+      `condition, and a framework aimed at nobody in particular does not meet it.\n\n` +
+      `HIS FLOOR, IN HIS WORDS, AND IT REPLACES A BAN RATHER THAN LIFTING ONE. "Agreeing with ` +
+      `common advice, or hedging until there is no claim left to test, fails." That is the whole ` +
+      `test on this route, and it is the same question the third route asks: what would it take ` +
+      `for this to be wrong? A framework that rearranges what the field already agrees on commits ` +
+      `him to nothing and fails. One that says which of two things to do, for whom, and what it ` +
+      `costs when that is the wrong call, is a position and passes.\n\n` +
+      `This rubric refused that category outright until today: a taxonomy was named as a failure ` +
+      `twice over, under an instruction not to widen the carve-out. The ` +
+      `evidence behind the change is six drafts on 8 December (169, 170, 171, 175, 177 and 178, ` +
+      `one moment between them) which ALL failed here, every one for the same reason: the only ` +
+      `first-person content was an observation or a stated practice. He read those verdicts and ` +
+      `moved the standard. Note what did not move with it — all six also failed the hook ` +
+      `and four failed banned phrases. This route opens one door and none of the others.`,
   },
   {
     key: "claims_trace",
@@ -1284,11 +1316,21 @@ All three were discarded. Each is a true account of what a tool did. None of the
 anyone running an outbound team could make. If your candidate reads like one of those, it is not a
 candidate.
 
-"COULD ANYONE ELSE HAVE WRITTEN THIS?" IS THE FIRST CORE RULE BELOW.
+"COULD ANYONE ELSE HAVE WRITTEN THIS?" IS THE FIRST CORE RULE BELOW, AND HE REWORDED IT ON
+10 DECEMBER 2026. READ IT THERE RATHER THAN FROM MEMORY.
 
-Apply it here rather than leaving it to the gate. A session in which Josh had a conversation or made
-a judgement only he could have made passes it. A session any competent person with the same tools
-would have had does not, however much happened in it.
+Apply it here rather than leaving it to the gate — but apply the version below, not the older one,
+which asked whether a stranger with the same tools could have had the same session. That test
+rejected nearly everything it was shown, and correctly by its own terms: nearly every working
+session IS one a competent person with the same tools could have had.
+
+What the rule asks now is about stake, not authorship. A post out of this session would pass if it
+draws on a specific instance of something Josh did, measured, saw or was told, OR if it is a
+framework, how-to or opinion for the reader described below that takes a position which could turn
+out wrong. So an entirely ordinary session can carry a candidate: the question is whether a
+judgement he reached in it would commit him to something his reader could watch be proved wrong.
+Agreeing with what his field already agrees with is not a candidate. If nothing in the session could
+turn out wrong, there is no candidate, and that is still the commonest answer.
 
 BEING HARD TO IMPRESS IS ABOUT THE IDEA, NOT THE DRAMA.
 

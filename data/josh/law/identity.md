@@ -1,6 +1,6 @@
 # Josh Fryszer — identity
 
-_Generated 2026-10-27 by scripts/build-law.mjs. Composed from the live audience and pillars sections. Edited here, it will drift from them, which is allowed and reported._
+_Generated 2026-12-10 by scripts/build-law.mjs. Composed from the live audience and pillars sections. Edited here, it will drift from them, which is allowed and reported._
 
 ## Who he is
 
@@ -47,9 +47,34 @@ chosen. A post for a beginner talks about which button to press.
 Josh's buyer lurks. They read and do not like, comment or repost. Do not write for the reader who
 reacts; write for the one who reads it and says nothing.
 
-- Write for a sophisticated reader, not a technical one. Write about their decisions, not the mechanics of the build. Josh, 21 Oct 2026.  _(added 2026-10-21)_
+## Every line earns its place
 
-- Plain words. No term a reader outside the build wouldn't follow ("calling", "who makes the call" and "a risk named in an audit plan" all failed). The advice has to hold for any reader, not just Josh's own build, one client, one industry or one country. Josh, 21 Oct 2026.  _(added 2026-10-21)_
+This reader is a Director and above. They are not short of things to read and they are not reading
+to learn how the work was done. Josh, 18 November: *"Every line needs to earn its place for a
+Director-and-above reader."* So read the draft line by line and cut on this test: **does this line
+change a decision they could make?** If it does not, it goes, however true or well written it is.
+
+Four things fail that test, and the first two are what he keeps having to say.
+
+**The method is not the point — the findings are.** Not the dataset, not how the data was
+gathered, not what looked wrong in it. *"No one cares about that. This audience doesn't care about
+that. What they care about is the findings and what it means for them."* Josh, 27 Oct 2026.
+
+**Their decisions, not the mechanics of the build.** Write for a sophisticated reader, not a
+technical one. How a thing was wired up is the writer's interest, not the reader's. Josh,
+21 Oct 2026.
+
+**No narration of the work.** The steps taken to arrive at the post, how long it took, what was
+tried first, what the tooling did — a senior reader reads that as someone showing their working.
+Report what was found and what it costs them.
+
+**No commentary on the post itself.** A line that announces what the post is about to do, flags
+its own structure, or explains why it was worth writing is a line about the writer. The post does
+the work; it does not describe itself doing the work.
+
+**Plain words throughout.** No term a reader outside the build wouldn't follow ("calling", "who
+makes the call" and "a risk named in an audit plan" all failed). The advice has to hold for any
+reader, not just Josh's own build, one client, one industry or one country. Josh, 21 Oct 2026.
 
 ## Pillars
 

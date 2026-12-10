@@ -35,6 +35,11 @@
  *      UPDATE and no DELETE by design — a test that proved idempotence against the live project
  *      would leave permanent verdicts on real drafts to prove it.
  *
+ * core_rules is the exception to that date: 953 characters, read off the live row on 10 December
+ * 2026 after Josh reworded R1 and R2 (migration 0066). It was 543. The budgets below are
+ * unchanged and still hold, which is the fixture earning its keep rather than being adjusted
+ * to fit.
+ *
  * The library fixture is therefore synthetic, with every section's length taken from the live
  * project on 28 October 2026 (see SECTIONS). Filler of the recorded length, not a copy of his
  * standard: a second copy of the library in a test file is the drift this repo keeps paying for,
@@ -71,7 +76,7 @@ import {
  * and 29,402 above come from once the headings are added.
  */
 const SECTIONS = [
-  { key: "core_rules", title: "Core rules (never tunable)", chars: 543 },
+  { key: "core_rules", title: "Core rules (never tunable)", chars: 953 },
   { key: "pillars", title: "Content pillars", chars: 933 },
   { key: "frameworks", title: "Body frameworks", chars: 664 },
   { key: "hooks", title: "Hook rules", chars: 3677 },
