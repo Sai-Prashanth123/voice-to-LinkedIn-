@@ -300,7 +300,23 @@ test("a Sentinel ask hands over the eight as a range and names no one as the mod
   assert.match(r.user, /BUILD THIS ONE THE WAY THE EIGHT HANDLE IT/);
 
   // The band, and the warning that its middle is nobody's habit.
-  assert.ok(s.targets.some((t) => /ABOVE THE FOLD: they run \d+ to \d+ words/.test(t)));
+  /*
+   * THE BAND CAN BE FRACTIONAL, AND THIS ASSERTION DID NOT ALLOW IT.
+   *
+   * It was `\d+ to \d+`, which passed while every writer's above-fold median happened to be a
+   * whole number and failed the moment one was not. Measured 10 December 2026 the band is "20 to
+   * 64.5" -- a median of an even number of posts is the mean of the middle two, so a .5 is the
+   * ordinary case rather than an edge one.
+   *
+   * The failure looked like the corpus had lost its measurements. It had not: 2,360 rows carry
+   * above_fold_words and the line was there the whole time, reading correctly. Nobody saw it
+   * because this suite is excluded from CI by name -- it reads the live project -- so a test that
+   * only runs on a laptop rotted for however long one median has been even.
+   */
+  assert.ok(
+    s.targets.some((t) => /ABOVE THE FOLD: they run [0-9.]+ to [0-9.]+ words/.test(t)),
+    `the band is missing from the group target: ${JSON.stringify(s.targets)}`,
+  );
   assert.ok(s.targets.some((t) => /THE RANGE IS NOT A TARGET/.test(t)));
 
   // Barker is in the set, so the one construction Josh's library forbids must travel with it.

@@ -40,5 +40,12 @@ for a session that was only build mechanics. That was a test run against a made-
 than one of yours, so treat it as a sign rather than a result — the next day of real sessions is what
 will show whether it holds.
 
+**And the cost figure I owed you.** Measured over the last thirty days rather than estimated: the
+server made 154 model calls, all on free tiers, at a recorded cost of less than a cent. Nothing at
+all for drafting or the gate, because those run inside your own session and need no key. On a paid
+key that workload would be roughly **$2 a month**, not the $30 in the cost model — that document was
+billing six lines of work that never touches a key, and it's corrected now. The only real monthly
+cost today is Supabase at $25.
+
 Cheers,
 Naga

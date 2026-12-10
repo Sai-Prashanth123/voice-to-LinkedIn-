@@ -5,7 +5,13 @@ be confirmed in writing before the build starts. Josh's current understanding is
 a month, which is fine, and it needs confirming rather than assuming."
 
 This is the confirmation. **Expect $45–70 a month at four to five posts a week**, with a typical
-month around **$53**.
+month around **$53** -- for the configuration the spec describes, with a strong model doing the
+drafting and the gating through an API key.
+
+**What is being spent today is $25, and it is all Supabase.** Measured 10 December 2026: the
+server made 154 model calls in thirty days, all on free tiers, at a recorded cost of $0.0006,
+because drafting and gating run inside Josh's own Claude Code session and need no key. See "What
+is actually being spent" below before quoting any figure from the table.
 
 ---
 
@@ -45,6 +51,44 @@ Anthropic pricing per million tokens: Opus 5 $5 in / $25 out, Sonnet 5 $3 / $15,
 | Vercel, Telegram, LinkedIn, GitHub | | $0 |
 | Groq, Hugging Face (added mid-build, see 15.3) | free tiers | $0 |
 | **Total** | | **~$55** |
+
+### What is actually being spent, measured 10 December 2026
+
+The table above is a projection for the configuration clause 15.7 describes: a strong model doing the
+drafting and the gating through an API key. **That is not the configuration that is running**, and
+the difference is large enough that quoting ~$30 of model spend would be wrong.
+
+Read off `llm_calls` for the thirty days to 10 December 2026. These are the calls the SERVER made --
+every model call that needs a key:
+
+| Purpose | Calls | Tokens in | Tokens out |
+|---|---|---|---|
+| Comment options (the creator poll) | 88, of which 18 errored | 555,661 | 19,974 |
+| Dedup | 34 | 70,151 | 3,430 |
+| Idea naming | 22 | 7,055 | 127 |
+| Session judge (`triage:claude_code`) | 9 | 31,603 | 441 |
+| Rephrasing a dead question | 1 | 148 | 18 |
+| **Total** | **154** | **664,618** | **23,990** |
+
+**Recorded cost: $0.0006.** Everything above ran on Gemini's and Groq's free tiers. A further 59
+`triage_dry_run` calls are excluded as our own prompt testing rather than steady-state work.
+
+**Drafting, the gate, the interview, call-transcript triage, the learning loop and visuals made zero
+server-side model calls in thirty days.** Not because they are idle -- fourteen drafts have passed
+the gate -- but because they run inside Josh's Claude Code session. The model is his subscription's,
+so there is no API line for them and never was. Six rows of the table above, $23 of its $30, bill
+work that does not touch a key.
+
+**So what would an Anthropic key actually cost, at the volumes measured?** Pricing the 154 calls
+above: about **$2.35 a month** entirely on Sonnet 5, about **$0.78** entirely on Haiku 4.5, and about
+**$2.10** on the sensible split of comments on Sonnet and the rest on Haiku. That is the honest
+number for the unattended work, against ~$30 in the projection.
+
+Two things this does not say. It is not an argument that the free tiers are fine -- Groq refused
+comment drafts outright until 9 December, and the session judge runs on the cheapest model Google
+sells with nothing establishing that it should. And it is not the cost of moving drafting and gating
+onto a key, which would be a different decision at a different scale; the projection above is still
+the right estimate for that, and it is Josh's call to make, not ours.
 
 ### The two lines added on 3 November, and the one risk in them
 

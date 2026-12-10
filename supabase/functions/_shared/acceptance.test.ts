@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type Counts, overall, score, summarise, voiceGuideWarning } from "./acceptance.ts";
+import {
+  type Counts,
+  describeFixtureModel,
+  overall,
+  score,
+  summarise,
+  voiceGuideWarning,
+} from "./acceptance.ts";
 
 /**
  * Clause 17 is what the engagement is judged by, so the scoreboard has to be honest in the two
@@ -26,6 +33,7 @@ const EMPTY: Counts = {
   gateFixtureBatch: 0,
   gateFixtureRejected: 0,
   gateFixtureModel: null,
+  gateFixtureModelIsTier: false,
   selectionRuns: 0,
   selectionWeeks: 0,
   visualsBuilt: 0,
@@ -121,4 +129,31 @@ test("the summary counts all three verdicts", () => {
   const s = summarise(score({ ...EMPTY, reachedDepth: 3, reachedNone: 7, interviewEngaged: 10, interviewEngagedWithDepth: 3 }));
   assert.match(s, /0 of 12 passing/);
   assert.match(s, /1 failing/);
+});
+
+/* ── Test 8 must not present a tier as the model that judged ─────────────────── */
+
+/**
+ * `gate_runs.model` on the acceptance fixtures reads "STRONG" for all 138 rows that carry a model,
+ * written 27 August to 1 September 2026. STRONG is a role handed to the provider chain, so the
+ * scoreboard's "judged by STRONG" was a sentence that looked informative and was not. The rows
+ * cannot be fixed -- gate_runs has no UPDATE -- so the report has to read them honestly.
+ */
+test("a tier name in the model field is reported as what it is", () => {
+  const said = describeFixtureModel("STRONG", true);
+  assert.match(said, /nobody recorded/, `did not flag the tier: ${said}`);
+  assert.match(said, /STRONG/, "the reader should still see what the row actually says");
+  assert.ok(
+    !said.startsWith(", judged by STRONG"),
+    `still presents the tier as the judge: ${said}`,
+  );
+});
+
+test("a real model name is still reported plainly", () => {
+  assert.equal(describeFixtureModel("claude-sonnet-5-5", false), ", judged by claude-sonnet-5-5");
+});
+
+test("no recorded model says nothing rather than guessing", () => {
+  assert.equal(describeFixtureModel(null, false), "");
+  assert.equal(describeFixtureModel(null, true), "");
 });

@@ -146,9 +146,19 @@ It cannot happen again quietly. The system now records every service it actually
 list, naming it, what it is doing, and when it started. A test fails the build if this table and the
 list the system checks itself against ever disagree.
 
-**The consequence worth stating plainly:** the free tiers are why no draft has yet cleared all eight
-gate checks. Groq's 8,000 tokens/minute is below what a single gate run needs. The quality argument
-in this document rests on Opus doing the drafting and the gating, and Opus has not been available.
+**This paragraph used to say the free tiers were why no draft had cleared all eight gate checks.
+Retracted on 10 December 2026, and it was wrong in three ways at once.** Fourteen drafts have passed
+the gate, most recently on 9 November. There are ten checks, not eight -- `shape` was added on
+14 October and `holds_together` on 18 November, at his request. And the gate is not on a free tier
+at all: every gate run since 1 November was Claude inside his own session, because drafting and
+gating happen in Claude Code and need no API key. Measured from `gate_runs` and `drafts`.
+
+What stands from the original point is narrower and still true. Groq's 8,000 tokens per minute is
+below what one unattended run needs, and it was refusing comment drafts outright until 9 December.
+That affects the jobs that run without him -- the comment poll, the session judge, dedup, idea
+naming -- and not the drafting or the gating. The quality argument in this document does rest on a
+strong model doing the writing and the judging, and that is what is happening; it is just happening
+through his subscription rather than through a key.
 
 ### On 14.3, accurately
 

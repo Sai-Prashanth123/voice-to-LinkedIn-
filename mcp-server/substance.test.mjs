@@ -455,11 +455,17 @@ test("a skill's own preamble is not something he said", () => {
 
 test("a vendor key in <prefix>_live_ shape is redacted", () => {
   /*
-   * Found in a real session: this system's OWN console key, `xp_live_…`, pasted by hand. None of
-   * the vendor-specific patterns matched it — it took a shape rule.
+   * Found in a real session: this system's OWN console key, pasted by hand. None of the
+   * vendor-specific patterns matched it — it took a shape rule.
+   *
+   * THE FIXTURE BELOW IS SYNTHETIC, AND IT HAS TO BE. Until 10 December 2026 this test used the
+   * actual key it had caught, which put a live-shaped credential in a PUBLIC repository inside the
+   * one test whose purpose is proving credentials do not escape. Editing it does not remove it from
+   * git history, so the key it held must be treated as disclosed and revoked whatever this file now
+   * says. A synthetic value of the same shape proves exactly as much.
    */
   const out = hisOwnWords(
-    "xp_live_00fake00_0000000000000000000000000000000000000000000000000000000000000000 api key you can use",
+    "xp_live_0000dead_ffffffffffffffffffffffffffffffffffffffff api key you can use",
   );
   assert.ok(!out.includes("xp_live_00fake"), "AN API KEY WOULD HAVE BEEN SENT TO A MODEL");
   assert.ok(out.includes("api key you can use"), "his sentence went with it");

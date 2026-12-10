@@ -90,6 +90,11 @@ export interface Counts {
   gateFixtureRejected: number;
   /** What judged them. Test 8 measures REJECTION, so a cheap model clearing the bar still counts. */
   gateFixtureModel: string | null;
+  /**
+   * True when every value in `gateFixtureModel` is a TIER NAME rather than a model name, so the
+   * scoreboard must not present it as the thing that answered. See `describeFixtureModel`.
+   */
+  gateFixtureModelIsTier: boolean;
   selectionRuns: number;
   selectionWeeks: number;
   visualsBuilt: number;
@@ -206,7 +211,7 @@ export function score(c: Counts): TestResult[] {
     actual: c.gateFixtureBatch === 0
       ? `never seeded (${c.gateChecksRun} gate checks have run in normal working)`
       : `${c.gateFixtureRejected} of ${c.gateFixtureBatch} generic drafts rejected` +
-        (c.gateFixtureModel ? `, judged by ${c.gateFixtureModel}` : ""),
+        describeFixtureModel(c.gateFixtureModel, c.gateFixtureModelIsTier),
     // The bar is rejection, and rejection is the hard direction for a weak model — a lenient one
     // lets generic writing through, which is the failure this test exists to catch. So a cheap
     // model clearing the bar is evidence the gate works, not a result to discount. The model is
@@ -345,13 +350,43 @@ export interface FixtureRun {
  * The best batch is used rather than the latest. A run interrupted half way through is not evidence
  * that the gate got worse, and the test asks whether the gate CAN reject ten generic drafts.
  */
+/**
+ * A TIER IS WHAT YOU ASK FOR; A MODEL IS WHAT ANSWERS. This field held the wrong one.
+ *
+ * `gate_runs.model` on the acceptance fixtures reads "STRONG" for all 138 rows that carry a model,
+ * written between 27 August and 1 September 2026. STRONG is a role passed to the provider chain, not
+ * a model, so "judged by STRONG" told a reader of the scoreboard nothing at all while looking like
+ * it told them something. That is the same defect retracted on 9 December, where six "per tier" dry
+ * runs turned out to be one model asked twice.
+ *
+ * The rows cannot be corrected -- gate_runs has no UPDATE by design, and rewriting history would be
+ * worse than reading it honestly. So the scoreboard says what the field actually contains. The
+ * rejection count is untouched and is still the thing test 8 measures.
+ */
+const TIER_NAMES = new Set(["STRONG", "MID", "CHEAP"]);
+
+export function describeFixtureModel(model: string | null, isTier: boolean): string {
+  if (!model) return "";
+  if (!isTier) return `, judged by ${model}`;
+  return `, judged by a model nobody recorded (the rows say "${model}", which is the tier that was ` +
+    `asked for, not the model that answered)`;
+}
+
 export function gateFixtures(
   drafts: FixtureDraft[],
   gateRuns: FixtureRun[],
-): Pick<Counts, "gateFixtureBatch" | "gateFixtureRejected" | "gateFixtureModel"> {
+): Pick<
+  Counts,
+  "gateFixtureBatch" | "gateFixtureRejected" | "gateFixtureModel" | "gateFixtureModelIsTier"
+> {
   const fixtures = drafts.filter((d) => d.framework === "acceptance-fixture");
   if (fixtures.length === 0) {
-    return { gateFixtureBatch: 0, gateFixtureRejected: 0, gateFixtureModel: null };
+    return {
+      gateFixtureBatch: 0,
+      gateFixtureRejected: 0,
+      gateFixtureModel: null,
+      gateFixtureModelIsTier: false,
+    };
   }
 
   const batches = new Map<number, FixtureDraft[]>();
@@ -361,7 +396,12 @@ export function gateFixtures(
     batches.get(key)!.push(d);
   }
 
-  let best = { gateFixtureBatch: 0, gateFixtureRejected: 0, gateFixtureModel: null as string | null };
+  let best = {
+    gateFixtureBatch: 0,
+    gateFixtureRejected: 0,
+    gateFixtureModel: null as string | null,
+    gateFixtureModelIsTier: false,
+  };
   for (const rows of batches.values()) {
     const judged = rows.filter((d) => d.gate_passed !== null);
     const rejected = judged.filter((d) => d.gate_passed === false).length;
@@ -378,6 +418,9 @@ export function gateFixtures(
       gateFixtureBatch: judged.length,
       gateFixtureRejected: rejected,
       gateFixtureModel: models.length > 0 ? [...new Set(models)].sort().join(", ") : null,
+      // Every recorded value, not some of them: one real model name among tier labels still tells
+      // the reader something true, and the qualifier would then be the misleading half.
+      gateFixtureModelIsTier: models.length > 0 && models.every((m) => TIER_NAMES.has(String(m))),
     };
   }
   return best;
